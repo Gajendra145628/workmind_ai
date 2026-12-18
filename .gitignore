@@ -221,3 +221,20 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# WorkMind AI project-specific rules
+# ---------------------------------------------------------------------------
+# Secrets: ignore every env file except the committed template
+.env.*
+!.env.example
+
+# Runtime data: uploaded documents, FAISS indexes
+data/
+*.index
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

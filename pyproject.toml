@@ -1,0 +1,41 @@
+[project]
+name = "workmind-ai"
+version = "0.1.0"
+description = "Employee Knowledge & Task Intelligence Platform"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["backend", "tests"]
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # asserts and hard-coded test passwords are fine in tests
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "live: calls real external services (Gemini, model downloads); skipped unless explicitly enabled",
+]
+filterwarnings = [
+    "error::DeprecationWarning:app.*",
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning:starlette.*",
+]
+
+[tool.coverage.run]
+source = ["backend/app"]
+omit = ["backend/app/scripts/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

@@ -1,0 +1,104 @@
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import BusinessRuleError, ConflictError, NotFoundError
+from app.core.security import hash_password, verify_dummy_password, verify_password
+from app.models.user import Role, User
+from app.schemas.user import UserAdminUpdate, UserCreate
+from app.services import audit_service
+
+
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def get_by_email(db: Session, email: str) -> User | None:
+    return db.scalar(select(User).where(User.email == _normalize_email(email)))
+
+
+def get_by_id(db: Session, user_id: int) -> User:
+    user = db.get(User, user_id)
+    if user is None:
+        raise NotFoundError(f"User {user_id} not found")
+    return user
+
+
+def list_users(db: Session) -> list[User]:
+    return list(db.scalars(select(User).order_by(User.id)))
+
+
+def register(db: Session, data: UserCreate, *, role: Role = Role.EMPLOYEE) -> User:
+    """Create a user. Self-registration always uses EMPLOYEE; only admins/scripts pass a role."""
+    email = _normalize_email(data.email)
+    if get_by_email(db, email) is not None:
+        raise ConflictError("A user with this email already exists")
+
+    user = User(
+        email=email,
+        full_name=data.full_name,
+        password_hash=hash_password(data.password),
+        role=role,
+        is_active=True,
+    )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:  # concurrent registration with the same email
+        db.rollback()
+        raise ConflictError("A user with this email already exists") from exc
+
+    audit_service.record(
+        db,
+        actor_id=user.id,
+        action="user.registered",
+        entity_type="user",
+        entity_id=user.id,
+        details={"role": role.value},
+    )
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def authenticate(db: Session, email: str, password: str) -> User | None:
+    """Return the user for valid credentials, else None. Inactive users cannot log in."""
+    user = get_by_email(db, email)
+    if user is None:
+        verify_dummy_password(password)  # keep timing similar to the "wrong password" path
+        return None
+    if not verify_password(password, user.password_hash) or not user.is_active:
+        return None
+    return user
+
+
+def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUpdate) -> User:
+    target = get_by_id(db, user_id)
+
+    if target.id == actor.id:
+        # Prevent an admin from locking everyone out by demoting/deactivating themselves.
+        if changes.role is not None and changes.role != Role.ADMIN:
+            raise BusinessRuleError("Admins cannot change their own role")
+        if changes.is_active is False:
+            raise BusinessRuleError("Admins cannot deactivate themselves")
+
+    diff: dict[str, dict[str, object]] = {}
+    if changes.role is not None and changes.role != target.role:
+        diff["role"] = {"from": target.role.value, "to": changes.role.value}
+        target.role = changes.role
+    if changes.is_active is not None and changes.is_active != target.is_active:
+        diff["is_active"] = {"from": target.is_active, "to": changes.is_active}
+        target.is_active = changes.is_active
+
+    if diff:
+        audit_service.record(
+            db,
+            actor_id=actor.id,
+            action="user.updated",
+            entity_type="user",
+            entity_id=target.id,
+            details=diff,
+        )
+        db.commit()
+        db.refresh(target)
+    return target
