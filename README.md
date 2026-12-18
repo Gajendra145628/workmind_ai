@@ -10,8 +10,9 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 |---|---|
 | Foundation: config, logging, DB, migrations, CI | ✅ Done |
 | Auth: register, login (JWT), roles, admin user management, audit log | ✅ Done |
-| Projects, tasks, metrics | ⏳ Next |
-| Knowledge base, RAG, meetings, reports, assistant, UI | ⏳ Planned |
+| Projects, members, tasks, status history, work updates, metrics, dashboard | ✅ Done |
+| Knowledge base: document upload, parsing, embeddings, FAISS | ⏳ Next |
+| RAG, meetings, reports, assistant, UI | ⏳ Planned |
 
 ## Local setup
 
@@ -61,16 +62,49 @@ All routes are under `/api/v1` except health checks.
 | GET | `/users/me` | authenticated | Current user |
 | GET | `/users` | ADMIN | List users |
 | PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves) |
+| POST | `/projects` | PM, ADMIN | Create a project; the creator becomes its MANAGER |
+| GET | `/projects` | authenticated | Projects you are a member of (admins: all); `?include_archived=true` |
+| GET / PATCH | `/projects/{id}` | member / manager | View / edit a project |
+| POST | `/projects/{id}/archive` | manager | Archive (project becomes read-only) |
+| GET / POST | `/projects/{id}/members` | member / manager | List / add members |
+| DELETE | `/projects/{id}/members/{user_id}` | manager | Remove a member (not the last manager, not someone with open tasks) |
+| GET / POST | `/projects/{id}/tasks` | member | List with filters / create a task |
+| GET / POST | `/projects/{id}/work-updates` | member | List / post progress notes |
+| GET | `/projects/{id}/metrics` | member | Status counts, overdue, due soon, completion % |
+| GET / PATCH | `/tasks/{id}` | member / manager | View / edit task fields |
+| POST | `/tasks/{id}/status` | assignee, manager | Change status (validated transitions; BLOCKED needs a note) |
+| POST | `/tasks/{id}/archive` | manager | Archive a task |
+| GET | `/tasks/{id}/history` | member | Status change history |
+| GET | `/me/tasks` | authenticated | Tasks assigned to me, same filters as project tasks |
+| GET | `/me/dashboard` | authenticated | My open-task counts, overdue, due soon, projects, recent updates |
+
+Task list filters: `status` (repeatable), `priority`, `assignee_id`, `due_before`, `due_after`, `overdue=true`, `include_archived=true`, `limit`, `offset`.
+
+Non-members get **404** for a project and everything in it, so the API never reveals that a project exists. Admins count as managers of every project.
+
+### Task rules
+
+| From → To | Allowed |
+|---|---|
+| TODO | IN_PROGRESS, BLOCKED |
+| IN_PROGRESS | BLOCKED, COMPLETED, TODO |
+| BLOCKED | IN_PROGRESS, TODO |
+| COMPLETED | IN_PROGRESS (reopen) |
+
+- **Overdue:** due date before today, not completed, not archived. **Due soon:** due within the next 3 days. "Today" uses the `TIMEZONE` setting (default UTC).
+- **Completion %:** completed ÷ total non-archived tasks × 100, rounded to 1 decimal; 0.0 for a project with no tasks.
+- Employees can create tasks only for themselves; only managers edit task fields or archive tasks; the assignee or a manager changes status and posts task notes.
 
 ## Project layout
 
 ```
 backend/app/
-  core/       config, security (bcrypt, JWT), errors, JSON logging
-  db/         SQLAlchemy base + session
-  models/     ORM models
-  schemas/    Pydantic request/response models
-  services/   business logic (no FastAPI imports; raises domain errors)
+  core/         config, security (bcrypt, JWT), errors, clock, JSON logging
+  db/           SQLAlchemy base, session, enum column helper
+  models/       ORM models (with small domain rules, e.g. task transitions)
+  schemas/      Pydantic request/response models
+  repositories/ all SQL queries
+  services/     business rules and permissions (no FastAPI imports; raises domain errors)
   api/        dependencies (auth/RBAC) and routers
   scripts/    ops commands (create_admin)
 migrations/   Alembic migrations

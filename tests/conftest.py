@@ -8,12 +8,15 @@ If the database is unreachable, DB tests are skipped locally but fail when REQUI
 """
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 # Must be configured before anything imports app settings.
 os.environ["ENVIRONMENT"] = "test"
 os.environ.setdefault("JWT_SECRET", "test-only-secret-" + "x" * 40)
+os.environ["BCRYPT_ROUNDS"] = "4"  # minimum cost: hashing is exercised, just not slowly
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://workmind:workmind@localhost:5432/workmind_test"
 )
@@ -30,9 +33,15 @@ from sqlalchemy.orm import Session  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.project import Project, ProjectRole  # noqa: E402
+from app.models.task import Task  # noqa: E402
 from app.models.user import Role, User  # noqa: E402
+from app.schemas.project import MemberAdd, ProjectCreate  # noqa: E402
+from app.schemas.task import TaskCreate  # noqa: E402
 from app.schemas.user import UserCreate  # noqa: E402
 from app.services import user_service  # noqa: E402
+from app.services.project_service import ProjectService  # noqa: E402
+from app.services.task_service import TaskService  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PASSWORD = "correct-horse-battery"
@@ -132,3 +141,56 @@ def auth_headers(user: User) -> dict[str, str]:
 @pytest.fixture
 def headers_for() -> Callable[[User], dict[str, str]]:
     return auth_headers
+
+
+@pytest.fixture
+def make_project(db: Session) -> Callable[..., Project]:
+    """Create a project managed by `manager`, with optional extra members/managers."""
+
+    def _make(
+        manager: User,
+        *,
+        members: Sequence[User] = (),
+        managers: Sequence[User] = (),
+        name: str = "Apollo",
+    ) -> Project:
+        service = ProjectService(db, manager)
+        project = service.create(ProjectCreate(name=name))
+        for user, role in [(u, ProjectRole.MEMBER) for u in members] + [
+            (u, ProjectRole.MANAGER) for u in managers
+        ]:
+            service.add_member(project.id, MemberAdd(user_id=user.id, project_role=role))
+        return project
+
+    return _make
+
+
+@pytest.fixture
+def make_task(db: Session) -> Callable[..., Task]:
+    def _make(project: Project, actor: User, title: str = "Write spec", **fields: Any) -> Task:
+        return TaskService(db, actor).create(project.id, TaskCreate(title=title, **fields))
+
+    return _make
+
+
+@dataclass
+class Team:
+    """A standard cast: one project with a manager and two employees, plus outsiders."""
+
+    project: Project
+    manager: User
+    alice: User
+    bob: User
+    outsider: User
+    admin: User
+
+
+@pytest.fixture
+def team(make_user: Callable[..., User], make_project: Callable[..., Project]) -> Team:
+    manager = make_user(Role.PROJECT_MANAGER, full_name="Pat Manager")
+    alice = make_user(Role.EMPLOYEE, full_name="Alice")
+    bob = make_user(Role.EMPLOYEE, full_name="Bob")
+    outsider = make_user(Role.EMPLOYEE, full_name="Olly Outsider")
+    admin = make_user(Role.ADMIN, full_name="Ada Admin")
+    project = make_project(manager, members=[alice, bob])
+    return Team(project, manager, alice, bob, outsider, admin)

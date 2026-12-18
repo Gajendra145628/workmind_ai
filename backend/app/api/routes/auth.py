@@ -5,7 +5,6 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 from app.api.deps import DbSession
 from app.core.config import get_settings
-from app.core.errors import AuthenticationError
 from app.core.security import create_access_token
 from app.schemas.user import Token, UserCreate, UserRead
 from app.services import user_service
@@ -24,8 +23,6 @@ def register(data: UserCreate, db: DbSession) -> UserRead:
 def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession) -> Token:
     """OAuth2 password flow: send `username` (the email) and `password` as form fields."""
     user = user_service.authenticate(db, form.username, form.password)
-    if user is None:
-        raise AuthenticationError("Incorrect email or password")
     settings = get_settings()
     return Token(
         access_token=create_access_token(user.id, {"role": user.role.value}),

@@ -2,11 +2,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import BusinessRuleError, ConflictError, NotFoundError
+from app.core.errors import AuthenticationError, BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password, verify_dummy_password, verify_password
 from app.models.user import Role, User
 from app.schemas.user import UserAdminUpdate, UserCreate
 from app.services import audit_service
+
+INVALID_CREDENTIALS = "Incorrect email or password"
 
 
 def _normalize_email(email: str) -> str:
@@ -61,14 +63,17 @@ def register(db: Session, data: UserCreate, *, role: Role = Role.EMPLOYEE) -> Us
     return user
 
 
-def authenticate(db: Session, email: str, password: str) -> User | None:
-    """Return the user for valid credentials, else None. Inactive users cannot log in."""
+def authenticate(db: Session, email: str, password: str) -> User:
+    """Return the user for valid credentials. Inactive users cannot log in.
+
+    Every failure raises the same error, so callers can't reveal which emails exist.
+    """
     user = get_by_email(db, email)
     if user is None:
         verify_dummy_password(password)  # keep timing similar to the "wrong password" path
-        return None
+        raise AuthenticationError(INVALID_CREDENTIALS)
     if not verify_password(password, user.password_hash) or not user.is_active:
-        return None
+        raise AuthenticationError(INVALID_CREDENTIALS)
     return user
 
 

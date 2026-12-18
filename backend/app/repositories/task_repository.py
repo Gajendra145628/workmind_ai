@@ -1,0 +1,120 @@
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from sqlalchemy import ColumnElement, Select, and_, func, select
+from sqlalchemy.orm import Session
+
+from app.models.task import Task, TaskPriority, TaskStatus, TaskStatusHistory
+
+DUE_SOON_DAYS = 3
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
+
+
+@dataclass(frozen=True)
+class TaskFilter:
+    """Criteria for task searches. `None` means "don't filter on this"."""
+
+    project_ids: Sequence[int] | None = None
+    assignee_id: int | None = None
+    statuses: Sequence[TaskStatus] | None = None
+    priority: TaskPriority | None = None
+    due_before: date | None = None
+    due_after: date | None = None
+    overdue_as_of: date | None = None
+    due_soon_as_of: date | None = None
+    include_archived: bool = False
+    limit: int = DEFAULT_PAGE_SIZE
+    offset: int = 0
+
+
+def overdue_condition(today: date) -> ColumnElement[bool]:
+    return and_(
+        Task.due_date < today,
+        Task.status != TaskStatus.COMPLETED,
+        Task.archived_at.is_(None),
+    )
+
+
+def due_soon_condition(today: date) -> ColumnElement[bool]:
+    return and_(
+        Task.due_date >= today,
+        Task.due_date <= today + timedelta(days=DUE_SOON_DAYS),
+        Task.status != TaskStatus.COMPLETED,
+        Task.archived_at.is_(None),
+    )
+
+
+class TaskRepository:
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    def find(self, task_id: int) -> Task | None:
+        return self._db.get(Task, task_id)
+
+    def search(self, criteria: TaskFilter) -> list[Task]:
+        query = _apply_filter(select(Task), criteria)
+        query = query.order_by(Task.due_date.asc().nulls_last(), Task.id)
+        return list(self._db.scalars(query.limit(criteria.limit).offset(criteria.offset)))
+
+    def count(self, criteria: TaskFilter) -> int:
+        query = _apply_filter(select(func.count()).select_from(Task), criteria)
+        return self._db.scalar(query) or 0
+
+    def count_by_status(self, project_id: int) -> dict[TaskStatus, int]:
+        query = (
+            select(Task.status, func.count())
+            .where(Task.project_id == project_id, Task.archived_at.is_(None))
+            .group_by(Task.status)
+        )
+        counts = {status: 0 for status in TaskStatus}
+        counts.update({status: total for status, total in self._db.execute(query).tuples()})
+        return counts
+
+    def count_open_assigned(self, project_id: int, user_id: int) -> int:
+        open_statuses = [s for s in TaskStatus if s != TaskStatus.COMPLETED]
+        return self.count(
+            TaskFilter(project_ids=[project_id], assignee_id=user_id, statuses=open_statuses)
+        )
+
+    def status_history(self, task_id: int) -> list[TaskStatusHistory]:
+        query = (
+            select(TaskStatusHistory)
+            .where(TaskStatusHistory.task_id == task_id)
+            .order_by(TaskStatusHistory.changed_at, TaskStatusHistory.id)
+        )
+        return list(self._db.scalars(query))
+
+
+def _apply_filter(query: Select, criteria: TaskFilter) -> Select:
+    conditions = _membership_conditions(criteria) + _date_conditions(criteria)
+    if not criteria.include_archived:
+        conditions.append(Task.archived_at.is_(None))
+    return query.where(*conditions)
+
+
+def _membership_conditions(criteria: TaskFilter) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = []
+    if criteria.project_ids is not None:
+        conditions.append(Task.project_id.in_(criteria.project_ids))
+    if criteria.assignee_id is not None:
+        conditions.append(Task.assignee_id == criteria.assignee_id)
+    if criteria.statuses is not None:
+        conditions.append(Task.status.in_(criteria.statuses))
+    if criteria.priority is not None:
+        conditions.append(Task.priority == criteria.priority)
+    return conditions
+
+
+def _date_conditions(criteria: TaskFilter) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = []
+    if criteria.due_before is not None:
+        conditions.append(Task.due_date <= criteria.due_before)
+    if criteria.due_after is not None:
+        conditions.append(Task.due_date >= criteria.due_after)
+    if criteria.overdue_as_of is not None:
+        conditions.append(overdue_condition(criteria.overdue_as_of))
+    if criteria.due_soon_as_of is not None:
+        conditions.append(due_soon_condition(criteria.due_soon_as_of))
+    return conditions

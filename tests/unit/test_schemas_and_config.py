@@ -36,6 +36,13 @@ def test_settings_reject_short_jwt_secret() -> None:
         Settings(jwt_secret="too-short", _env_file=None)  # type: ignore[call-arg]
 
 
+def test_settings_validate_timezone() -> None:
+    secret = "s" * 40
+    assert Settings(jwt_secret=secret, timezone="Asia/Kolkata", _env_file=None).timezone  # type: ignore[call-arg]
+    with pytest.raises(ValidationError):
+        Settings(jwt_secret=secret, timezone="Mars/Olympus", _env_file=None)  # type: ignore[call-arg]
+
+
 def test_json_formatter_includes_extra_fields() -> None:
     record = logging.makeLogRecord(
         {"name": "t", "levelname": "INFO", "msg": "hello %s", "args": ("world",), "path": "/x"}
