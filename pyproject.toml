@@ -30,6 +30,7 @@ markers = [
 filterwarnings = [
     "error::DeprecationWarning:app.*",
     "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning:starlette.*",
+    "ignore:numpy.core._multiarray_umath is deprecated:DeprecationWarning:faiss.*",
 ]
 
 [tool.coverage.run]

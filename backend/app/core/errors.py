@@ -41,6 +41,30 @@ class BusinessRuleError(AppError):
     code = "business_rule_violation"
 
 
+class UnsupportedFileError(AppError):
+    status_code = 415
+    code = "unsupported_file"
+
+
+class FileTooLargeError(AppError):
+    status_code = 413
+    code = "file_too_large"
+
+
+class DocumentParseError(AppError):
+    """The file looked valid but no usable text could be extracted from it."""
+
+    status_code = 422
+    code = "document_parse_failed"
+
+
+class IndexUnavailableError(AppError):
+    """The vector index can't be used as-is (e.g. built with a different embedding model)."""
+
+    status_code = 503
+    code = "index_unavailable"
+
+
 async def _app_error_handler(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):  # pragma: no cover - only registered for AppError
         raise exc

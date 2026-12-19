@@ -11,8 +11,9 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 | Foundation: config, logging, DB, migrations, CI | ✅ Done |
 | Auth: register, login (JWT), roles, admin user management, audit log | ✅ Done |
 | Projects, members, tasks, status history, work updates, metrics, dashboard | ✅ Done |
-| Knowledge base: document upload, parsing, embeddings, FAISS | ⏳ Next |
-| RAG, meetings, reports, assistant, UI | ⏳ Planned |
+| Knowledge base: upload, parsing, chunking, local embeddings, FAISS, semantic search | ✅ Done |
+| RAG answers with Gemini | ⏳ Next |
+| Meetings, reports, assistant, UI | ⏳ Planned |
 
 ## Local setup
 
@@ -78,6 +79,13 @@ All routes are under `/api/v1` except health checks.
 | GET | `/me/tasks` | authenticated | Tasks assigned to me, same filters as project tasks |
 | GET | `/me/dashboard` | authenticated | My open-task counts, overdue, due soon, projects, recent updates |
 
+| POST | `/projects/{id}/documents` | manager | Upload PDF/DOCX/TXT/MD (multipart `file`); returns 202, indexing runs in the background |
+| GET | `/projects/{id}/documents` | member | List documents with status (`PROCESSING` / `READY` / `FAILED` + `error`) |
+| POST | `/projects/{id}/documents/rebuild-index` | manager | Re-embed all stored chunks into a fresh FAISS index |
+| GET / DELETE | `/documents/{id}` | member / manager | View / delete (removes chunks, vectors and the file) |
+| POST | `/documents/{id}/reindex` | manager | Re-parse and re-index one document |
+| POST | `/search` | authenticated | `{"query", "project_id"?, "k"?}`: semantic search over projects you can read |
+
 Task list filters: `status` (repeatable), `priority`, `assignee_id`, `due_before`, `due_after`, `overdue=true`, `include_archived=true`, `limit`, `offset`.
 
 Non-members get **404** for a project and everything in it, so the API never reveals that a project exists. Admins count as managers of every project.
@@ -95,6 +103,20 @@ Non-members get **404** for a project and everything in it, so the API never rev
 - **Completion %:** completed ÷ total non-archived tasks × 100, rounded to 1 decimal; 0.0 for a project with no tasks.
 - Employees can create tasks only for themselves; only managers edit task fields or archive tasks; the assignee or a manager changes status and posts task notes.
 
+### Knowledge base
+
+```
+upload → validate (type, size, real file signature, duplicate check) → store as data/uploads/project_<id>/<uuid>.<ext>
+       → [background] parse (PDF pages / DOCX + MD headings) → chunk (800 chars, 150 overlap, never across pages/sections)
+       → embed locally (all-MiniLM-L6-v2) → FAISS index per project (data/faiss/project_<id>.faiss)
+```
+
+- **PostgreSQL is the source of truth.** Chunk text, page and section live in `document_chunks`; the FAISS vector id *is* the chunk id. Any index can be rebuilt from the database:
+  `PYTHONPATH=backend python -m app.scripts.rebuild_index [--project-id N]`
+- **Access scoping:** search only opens the indexes of projects you can read, and every hit is re-checked against those projects when resolved from the database.
+- **Failures are visible:** a document that can't be parsed ends `FAILED` with a reason; an unexpected error leaves no partial chunks or vectors.
+- The first real search or upload downloads the embedding model (~90 MB) to the Hugging Face cache. Tests use an offline hashing embedder; `RUN_LIVE_TESTS=1 python -m pytest -m live` runs the real model.
+
 ## Project layout
 
 ```
@@ -103,10 +125,11 @@ backend/app/
   db/           SQLAlchemy base, session, enum column helper
   models/       ORM models (with small domain rules, e.g. task transitions)
   schemas/      Pydantic request/response models
+  kb/           parsers, chunker, embedder, FAISS store, file store (all vendor libraries live here)
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
   api/        dependencies (auth/RBAC) and routers
-  scripts/    ops commands (create_admin)
+  scripts/      ops commands (create_admin, rebuild_index)
 migrations/   Alembic migrations
 tests/        unit/ (no external deps) and integration/ (real PostgreSQL)
 ```

@@ -1,3 +1,6 @@
+# CPU-only PyTorch (avoids a multi-GB CUDA download); used by sentence-transformers.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
 fastapi==0.115.6
 uvicorn[standard]==0.32.1
 pydantic==2.10.4
@@ -9,3 +12,11 @@ psycopg[binary]==3.2.3
 alembic==1.14.0
 PyJWT==2.10.1
 bcrypt==4.2.1
+
+# Knowledge base
+pypdf==5.1.0
+python-docx==1.1.2
+numpy==2.5.5
+faiss-cpu==1.9.0.post1
+torch==2.5.1
+sentence-transformers==3.3.1

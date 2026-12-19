@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,6 +27,21 @@ class Settings(BaseSettings):
 
     # Business dates (overdue, due soon) are evaluated in this timezone.
     timezone: str = "UTC"
+
+    # Knowledge base: uploaded files and FAISS indexes live under data_dir.
+    data_dir: Path = Path("data")
+    max_upload_mb: int = Field(default=20, gt=0)
+    # "sentence-transformers" (real local model) or "hashing" (fast, offline; tests/demos only).
+    embedding_provider: Literal["sentence-transformers", "hashing"] = "sentence-transformers"
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def index_dir(self) -> Path:
+        return self.data_dir / "faiss"
 
     @field_validator("timezone")
     @classmethod

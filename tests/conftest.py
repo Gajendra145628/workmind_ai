@@ -8,6 +8,7 @@ If the database is unreachable, DB tests are skipped locally but fail when REQUI
 """
 
 import os
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,8 @@ from typing import Any
 os.environ["ENVIRONMENT"] = "test"
 os.environ.setdefault("JWT_SECRET", "test-only-secret-" + "x" * 40)
 os.environ["BCRYPT_ROUNDS"] = "4"  # minimum cost: hashing is exercised, just not slowly
+os.environ["EMBEDDING_PROVIDER"] = "hashing"  # never download a model in the default test run
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="workmind-test-data-")
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://workmind:workmind@localhost:5432/workmind_test"
 )
@@ -30,8 +33,12 @@ from sqlalchemy import Engine, create_engine, text  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.api.deps import get_ingestion_runner  # noqa: E402
+from app.core.config import get_settings  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.db.session import get_db  # noqa: E402
+from app.kb.embedder import HashingEmbedder  # noqa: E402
+from app.kb.runtime import KnowledgeBase, build_knowledge_base, get_knowledge_base  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.project import Project, ProjectRole  # noqa: E402
 from app.models.task import Task  # noqa: E402
@@ -40,6 +47,7 @@ from app.schemas.project import MemberAdd, ProjectCreate  # noqa: E402
 from app.schemas.task import TaskCreate  # noqa: E402
 from app.schemas.user import UserCreate  # noqa: E402
 from app.services import user_service  # noqa: E402
+from app.services.ingestion_service import IngestionService  # noqa: E402
 from app.services.project_service import ProjectService  # noqa: E402
 from app.services.task_service import TaskService  # noqa: E402
 
@@ -194,3 +202,33 @@ def team(make_user: Callable[..., User], make_project: Callable[..., Project]) -
     admin = make_user(Role.ADMIN, full_name="Ada Admin")
     project = make_project(manager, members=[alice, bob])
     return Team(project, manager, alice, bob, outsider, admin)
+
+
+# --- knowledge base -----------------------------------------------------------------------------
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Tests marked `live` (real model downloads / external APIs) run only with RUN_LIVE_TESTS=1."""
+    if os.environ.get("RUN_LIVE_TESTS") == "1":
+        return
+    skip_live = pytest.mark.skip(reason="live test; set RUN_LIVE_TESTS=1 to run")
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip_live)
+
+
+@pytest.fixture
+def kb(tmp_path: Path) -> KnowledgeBase:
+    """Knowledge base in a temp dir with the fast, offline hashing embedder."""
+    settings = get_settings().model_copy(update={"data_dir": tmp_path})
+    return build_knowledge_base(settings, HashingEmbedder())
+
+
+@pytest.fixture
+def kb_client(client: TestClient, db: Session, kb: KnowledgeBase) -> TestClient:
+    """API client whose uploads are indexed inline, inside the test's transaction."""
+    app.dependency_overrides[get_knowledge_base] = lambda: kb
+    app.dependency_overrides[get_ingestion_runner] = lambda: (
+        lambda document_id: IngestionService(db, kb).ingest(document_id)
+    )
+    return client

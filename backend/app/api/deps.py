@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AuthenticationError, PermissionDeniedError
 from app.core.security import InvalidTokenError, decode_access_token
-from app.db.session import get_db
+from app.db.session import get_db, get_sessionmaker
+from app.kb.runtime import KnowledgeBase, get_knowledge_base
 from app.models.user import Role, User
+from app.services.ingestion_service import IngestionService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{get_settings().api_prefix}/auth/login")
 
@@ -46,3 +48,22 @@ def require_roles(*roles: Role) -> Callable[[User], User]:
 
 
 AdminUser = Annotated[User, Depends(require_roles(Role.ADMIN))]
+
+
+# --- knowledge base -----------------------------------------------------------------------------
+
+KnowledgeBaseDep = Annotated[KnowledgeBase, Depends(get_knowledge_base)]
+IngestionRunner = Callable[[int], None]
+
+
+def run_ingestion_in_new_session(document_id: int) -> None:
+    """Background ingestion uses its own session: the request's session is closed by then."""
+    with get_sessionmaker()() as db:
+        IngestionService(db, get_knowledge_base()).ingest(document_id)
+
+
+def get_ingestion_runner() -> IngestionRunner:
+    return run_ingestion_in_new_session
+
+
+IngestionRunnerDep = Annotated[IngestionRunner, Depends(get_ingestion_runner)]
