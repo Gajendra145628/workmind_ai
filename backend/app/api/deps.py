@@ -5,6 +5,8 @@ from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app.ai.llm import LLMClient
+from app.ai.runtime import get_llm
 from app.core.config import get_settings
 from app.core.errors import AuthenticationError, PermissionDeniedError
 from app.core.security import InvalidTokenError, decode_access_token
@@ -67,3 +69,8 @@ def get_ingestion_runner() -> IngestionRunner:
 
 
 IngestionRunnerDep = Annotated[IngestionRunner, Depends(get_ingestion_runner)]
+
+
+# --- language model -----------------------------------------------------------------------------
+
+LLMDep = Annotated[LLMClient, Depends(get_llm)]

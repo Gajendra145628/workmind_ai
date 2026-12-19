@@ -12,8 +12,9 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 | Auth: register, login (JWT), roles, admin user management, audit log | ✅ Done |
 | Projects, members, tasks, status history, work updates, metrics, dashboard | ✅ Done |
 | Knowledge base: upload, parsing, chunking, local embeddings, FAISS, semantic search | ✅ Done |
-| RAG answers with Gemini | ⏳ Next |
-| Meetings, reports, assistant, UI | ⏳ Planned |
+| RAG answers with Gemini: cited sources, access-scoped, graceful when the AI is down | ✅ Done |
+| Streamlit UI: sign in / register, document upload & management, ask documents | ✅ Done |
+| LangGraph assistant (tasks + documents), meetings, reports | ⏳ Next |
 
 ## Local setup
 
@@ -30,15 +31,26 @@ source ~/.venvs/workmind/bin/activate
 pip install -r requirements-dev.txt
 
 # 3. Configuration
-cp .env.example .env        # then set JWT_SECRET to a long random value
+cp .env.example .env        # then set JWT_SECRET to a long random value, and GEMINI_API_KEY
+                            # (free key: https://aistudio.google.com/apikey; never commit .env)
 
 # 4. Migrate and create the first admin (self-registration only creates EMPLOYEE accounts)
 alembic upgrade head
 PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
 
-# 5. Run the API: Swagger UI at http://localhost:8000/docs
-uvicorn app.main:app --app-dir backend --reload
+# 5. Run the API: Swagger UI at http://localhost:8001/docs
+uvicorn app.main:app --app-dir backend --reload --port 8001
+
+# 6. In a second terminal, run the UI at http://localhost:8501
+streamlit run ui/app.py
 ```
+
+The UI calls the API at `WORKMIND_API_URL` (default `http://localhost:8001`). Without a
+`GEMINI_API_KEY` everything works except AI answers, which return a clear "not configured" message.
+
+**Try it:** create the admin (step 4), sign in to the UI as the admin, create a project in
+Swagger (`POST /projects`), then upload documents on the **Documents** page and ask about them on
+**Ask documents**. Employees register in the UI; add them to a project with `POST /projects/{id}/members`.
 
 ## Tests
 
@@ -78,13 +90,13 @@ All routes are under `/api/v1` except health checks.
 | GET | `/tasks/{id}/history` | member | Status change history |
 | GET | `/me/tasks` | authenticated | Tasks assigned to me, same filters as project tasks |
 | GET | `/me/dashboard` | authenticated | My open-task counts, overdue, due soon, projects, recent updates |
-
 | POST | `/projects/{id}/documents` | manager | Upload PDF/DOCX/TXT/MD (multipart `file`); returns 202, indexing runs in the background |
 | GET | `/projects/{id}/documents` | member | List documents with status (`PROCESSING` / `READY` / `FAILED` + `error`) |
 | POST | `/projects/{id}/documents/rebuild-index` | manager | Re-embed all stored chunks into a fresh FAISS index |
 | GET / DELETE | `/documents/{id}` | member / manager | View / delete (removes chunks, vectors and the file) |
 | POST | `/documents/{id}/reindex` | manager | Re-parse and re-index one document |
 | POST | `/search` | authenticated | `{"query", "project_id"?, "k"?}`: semantic search over projects you can read |
+| POST | `/rag/ask` | authenticated | `{"question", "project_id"?}`: answer from your documents with numbered, cited sources; 503 `llm_unavailable` if the AI is down |
 
 Task list filters: `status` (repeatable), `priority`, `assignee_id`, `due_before`, `due_after`, `overdue=true`, `include_archived=true`, `limit`, `offset`.
 
@@ -117,6 +129,22 @@ upload → validate (type, size, real file signature, duplicate check) → store
 - **Failures are visible:** a document that can't be parsed ends `FAILED` with a reason; an unexpected error leaves no partial chunks or vectors.
 - The first real search or upload downloads the embedding model (~90 MB) to the Hugging Face cache. Tests use an offline hashing embedder; `RUN_LIVE_TESTS=1 python -m pytest -m live` runs the real model.
 
+### AI answers (RAG)
+
+```
+question → semantic search over your projects (top RAG_TOP_K) → drop matches below RAG_MIN_SCORE
+         → none left? answer "I couldn't find this…" without calling the model
+         → Gemini answers ONLY from the numbered sources, citing [n]
+         → response lists the sources and marks which ones were cited
+```
+
+- **No leaks across projects:** only chunks from projects you can read are ever put in the prompt.
+- **Prompt-injection aware:** document text is fenced and labelled as untrusted data.
+- **Resilient:** transient Gemini errors (429/5xx/timeouts) are retried with backoff; anything else
+  becomes a 503 with a readable message, and the rest of the app keeps working.
+- Tests use `FakeLLM` (`LLM_PROVIDER=fake`), so they never call a paid API. With a key,
+  `RUN_LIVE_TESTS=1 GEMINI_API_KEY=... python -m pytest -m live` runs one real Gemini test.
+
 ## Project layout
 
 ```
@@ -125,13 +153,19 @@ backend/app/
   db/           SQLAlchemy base, session, enum column helper
   models/       ORM models (with small domain rules, e.g. task transitions)
   schemas/      Pydantic request/response models
+  ai/           LLM boundary (Gemini adapter, fake, unconfigured) and prompts
   kb/           parsers, chunker, embedder, FAISS store, file store (all vendor libraries live here)
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
-  api/        dependencies (auth/RBAC) and routers
+  api/          dependencies (auth/RBAC) and routers
   scripts/      ops commands (create_admin, rebuild_index)
+ui/
+  app.py        Streamlit entry point and navigation
+  api_client.py the only HTTP boundary to the API (raises ApiError)
+  screens/      login, ask, documents
 migrations/   Alembic migrations
-tests/        unit/ (no external deps) and integration/ (real PostgreSQL)
+tests/        unit/ (no external deps), integration/ (real PostgreSQL),
+              ui/ (API client contract + Streamlit AppTest)
 ```
 
 ## Conventions

@@ -35,6 +35,17 @@ class Settings(BaseSettings):
     embedding_provider: Literal["sentence-transformers", "hashing"] = "sentence-transformers"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+    # LLM. "fake" returns canned text (tests / offline demos); "gemini" needs GEMINI_API_KEY.
+    llm_provider: Literal["gemini", "fake"] = "gemini"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    llm_timeout_seconds: float = Field(default=60, gt=0)
+    llm_max_retries: int = Field(default=3, ge=1, le=6)
+
+    # RAG: how many chunks to retrieve, and the minimum similarity for a chunk to be used.
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_min_score: float = Field(default=0.25, ge=-1, le=1)
+
     @property
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"

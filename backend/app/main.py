@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 
-from app.api.routes import auth, documents, health, me, projects, tasks, users
+from app.api.routes import auth, documents, health, me, projects, rag, tasks, users
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -37,7 +37,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(health.router)
-    for module in (auth, users, me, projects, tasks, documents):
+    for module in (auth, users, me, projects, tasks, documents, rag):
         app.include_router(module.router, prefix=settings.api_prefix)
     return app
 

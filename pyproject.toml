@@ -21,7 +21,7 @@ ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 known-first-party = ["app"]
 
 [tool.pytest.ini_options]
-pythonpath = ["backend"]
+pythonpath = ["backend", "."]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
@@ -34,8 +34,9 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["backend/app"]
-omit = ["backend/app/scripts/*"]
+source = ["backend/app", "ui"]
+# Streamlit scripts run inside AppTest, which coverage cannot trace.
+omit = ["backend/app/scripts/*", "ui/app.py", "ui/screens/*"]
 
 [tool.coverage.report]
 show_missing = true

@@ -58,6 +58,13 @@ class DocumentParseError(AppError):
     code = "document_parse_failed"
 
 
+class LLMUnavailableError(AppError):
+    """The language model can't be reached or isn't configured. Business data is unaffected."""
+
+    status_code = 503
+    code = "llm_unavailable"
+
+
 class IndexUnavailableError(AppError):
     """The vector index can't be used as-is (e.g. built with a different embedding model)."""
 

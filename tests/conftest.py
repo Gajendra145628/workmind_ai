@@ -19,6 +19,7 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ.setdefault("JWT_SECRET", "test-only-secret-" + "x" * 40)
 os.environ["BCRYPT_ROUNDS"] = "4"  # minimum cost: hashing is exercised, just not slowly
 os.environ["EMBEDDING_PROVIDER"] = "hashing"  # never download a model in the default test run
+os.environ["LLM_PROVIDER"] = "fake"  # never call a paid API in the default test run
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="workmind-test-data-")
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://workmind:workmind@localhost:5432/workmind_test"
