@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Any
 
+from ui.views import ROLE_ADMIN
+
 
 @dataclass(frozen=True)
 class Screen:
@@ -14,8 +16,18 @@ class Screen:
 
 LOGIN = Screen("screens/login.py", "Sign in", "🔐", default=True)
 ASK = Screen("screens/ask.py", "Ask documents", "💬", default=True)
+PROJECTS = Screen("screens/projects.py", "Projects", "📁")
+TASKS = Screen("screens/tasks.py", "Tasks", "✅")
 DOCUMENTS = Screen("screens/documents.py", "Documents", "📄")
+ADMIN = Screen("screens/admin.py", "Admin", "🛡️")
+
+MEMBER_SCREENS = [ASK, PROJECTS, TASKS, DOCUMENTS]
 
 
 def screens_for(user: dict[str, Any] | None) -> list[Screen]:
-    return [LOGIN] if user is None else [ASK, DOCUMENTS]
+    """Signed-out visitors only see login; the Admin screen is listed only for admins."""
+    if user is None:
+        return [LOGIN]
+    if user["role"] == ROLE_ADMIN:
+        return [*MEMBER_SCREENS, ADMIN]
+    return MEMBER_SCREENS

@@ -5,6 +5,7 @@ and handle a single error type, `ApiError`, whose message is safe to show to the
 """
 
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 import httpx
@@ -57,11 +58,76 @@ class WorkMindClient:
 
     # --- projects -------------------------------------------------------------------------------
 
-    def list_projects(self) -> list[Json]:
-        return self._request("GET", "/projects")
+    def list_projects(self, include_archived: bool = False) -> list[Json]:
+        params = {"include_archived": include_archived}
+        return self._request("GET", "/projects", params=params)
+
+    def create_project(self, fields: Json) -> Json:
+        return self._request("POST", "/projects", json=fields)
+
+    def update_project(self, project_id: int, changes: Json) -> Json:
+        return self._request("PATCH", f"/projects/{project_id}", json=changes)
+
+    def archive_project(self, project_id: int) -> Json:
+        return self._request("POST", f"/projects/{project_id}/archive")
+
+    def project_metrics(self, project_id: int) -> Json:
+        return self._request("GET", f"/projects/{project_id}/metrics")
 
     def list_members(self, project_id: int) -> list[Json]:
         return self._request("GET", f"/projects/{project_id}/members")
+
+    def add_member(self, project_id: int, user_id: int, project_role: str) -> Json:
+        body = {"user_id": user_id, "project_role": project_role}
+        return self._request("POST", f"/projects/{project_id}/members", json=body)
+
+    def remove_member(self, project_id: int, user_id: int) -> None:
+        self._request("DELETE", f"/projects/{project_id}/members/{user_id}")
+
+    # --- tasks ----------------------------------------------------------------------------------
+
+    def list_tasks(self, project_id: int, filters: Json | None = None) -> list[Json]:
+        """`filters` uses the API's query names: status (a list), priority, assignee_id, overdue."""
+        return self._request("GET", f"/projects/{project_id}/tasks", params=_query(filters))
+
+    def my_tasks(self, filters: Json | None = None) -> list[Json]:
+        return self._request("GET", "/me/tasks", params=_query(filters))
+
+    def create_task(self, project_id: int, fields: Json) -> Json:
+        return self._request("POST", f"/projects/{project_id}/tasks", json=fields)
+
+    def update_task(self, task_id: int, changes: Json) -> Json:
+        return self._request("PATCH", f"/tasks/{task_id}", json=changes)
+
+    def change_task_status(self, task_id: int, status: str, note: str | None = None) -> Json:
+        body = {"status": status, "note": note}
+        return self._request("POST", f"/tasks/{task_id}/status", json=body)
+
+    def archive_task(self, task_id: int) -> Json:
+        return self._request("POST", f"/tasks/{task_id}/archive")
+
+    def task_history(self, task_id: int) -> list[Json]:
+        return self._request("GET", f"/tasks/{task_id}/history")
+
+    def list_work_updates(self, project_id: int) -> list[Json]:
+        return self._request("GET", f"/projects/{project_id}/work-updates")
+
+    def add_work_update(self, project_id: int, content: str, task_id: int | None = None) -> Json:
+        body = {"content": content, "task_id": task_id}
+        return self._request("POST", f"/projects/{project_id}/work-updates", json=body)
+
+    # --- users ----------------------------------------------------------------------------------
+
+    def list_users(self) -> list[Json]:
+        """Admins only: full account details."""
+        return self._request("GET", "/users")
+
+    def user_directory(self) -> list[Json]:
+        """Managers and admins: active users' names and emails, for adding project members."""
+        return self._request("GET", "/users/directory")
+
+    def update_user(self, user_id: int, changes: Json) -> Json:
+        return self._request("PATCH", f"/users/{user_id}", json=changes)
 
     # --- documents ------------------------------------------------------------------------------
 
@@ -87,6 +153,8 @@ class WorkMindClient:
     # --- plumbing -------------------------------------------------------------------------------
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        if "json" in kwargs:
+            kwargs["json"] = _jsonable(kwargs["json"])
         try:
             response = self._http.request(
                 method, API_PREFIX + path, headers=self._auth_headers(), **kwargs
@@ -99,6 +167,26 @@ class WorkMindClient:
 
     def _auth_headers(self) -> Mapping[str, str]:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+
+
+def _jsonable(value: Any) -> Any:
+    """Dates become ISO strings; dicts and lists are converted recursively."""
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_jsonable(item) for item in value]
+    return value
+
+
+def _query(filters: Json | None) -> Json:
+    """Drop unset filters (None, empty list, False) so the API applies its defaults."""
+    return {
+        key: _jsonable(value)
+        for key, value in (filters or {}).items()
+        if value is not None and value != [] and value is not False
+    }
 
 
 def _error_message(response: httpx.Response) -> str:

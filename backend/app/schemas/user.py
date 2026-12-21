@@ -38,6 +38,16 @@ class UserRead(BaseModel):
     created_at: datetime
 
 
+class UserSummary(BaseModel):
+    """Directory entry: enough to pick someone, without account details."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    full_name: str
+
+
 class UserAdminUpdate(BaseModel):
     """Admin-only changes. Omitted fields are left unchanged."""
 

@@ -1,5 +1,7 @@
 """Contract tests: the UI client against the real API (TestClient is an httpx.Client)."""
 
+from datetime import date
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -105,3 +107,65 @@ def test_non_json_error_falls_back_to_status() -> None:
     )
     with pytest.raises(ApiError, match=r"Request failed \(502\)"):
         WorkMindClient(http).list_projects()
+
+
+# --- projects, members, tasks, users ------------------------------------------------------------
+
+
+def test_project_lifecycle(client: TestClient, team: Team) -> None:
+    ui = _signed_in(client, team.manager)
+    project = ui.create_project(
+        {"name": "Gemini", "start_date": date(2026, 12, 1), "target_date": date(2027, 1, 31)}
+    )
+    assert (project["start_date"], project["target_date"]) == ("2026-12-01", "2027-01-31")
+
+    assert ui.update_project(project["id"], {"status": "ON_HOLD"})["status"] == "ON_HOLD"
+    ui.add_member(project["id"], team.alice.id, "MEMBER")
+    assert {m["user_id"] for m in ui.list_members(project["id"])} == {
+        team.manager.id,
+        team.alice.id,
+    }
+    ui.remove_member(project["id"], team.alice.id)
+    assert ui.archive_project(project["id"])["archived_at"] is not None
+    assert project["id"] not in {p["id"] for p in ui.list_projects()}
+    assert project["id"] in {p["id"] for p in ui.list_projects(include_archived=True)}
+
+
+def test_task_lifecycle_and_filters(client: TestClient, team: Team) -> None:
+    manager = _signed_in(client, team.manager)
+    alice = _signed_in(client, team.alice)
+    created = manager.create_task(
+        team.project.id, {"title": "Ship it", "assignee_id": team.alice.id, "priority": "HIGH"}
+    )
+    manager.create_task(team.project.id, {"title": "Other", "priority": "LOW"})
+
+    by_priority = manager.list_tasks(team.project.id, {"priority": "HIGH", "overdue": False})
+    assert [t["title"] for t in by_priority] == ["Ship it"]
+    by_status = manager.list_tasks(team.project.id, {"status": ["TODO"], "assignee_id": None})
+    assert len(by_status) == 2
+    assert [t["id"] for t in alice.my_tasks()] == [created["id"]]
+
+    alice.change_task_status(created["id"], "IN_PROGRESS")
+    alice.add_work_update(team.project.id, "Halfway there", created["id"])
+    assert [h["to_status"] for h in alice.task_history(created["id"])] == ["TODO", "IN_PROGRESS"]
+    assert alice.list_work_updates(team.project.id)[0]["content"] == "Halfway there"
+    assert manager.update_task(created["id"], {"priority": "URGENT"})["priority"] == "URGENT"
+    assert manager.archive_task(created["id"])["archived_at"] is not None
+    assert manager.project_metrics(team.project.id)["total"] == 1
+
+
+def test_blocking_without_a_note_is_explained(client: TestClient, team: Team) -> None:
+    manager = _signed_in(client, team.manager)
+    task = manager.create_task(team.project.id, {"title": "Ship it"})
+    with pytest.raises(ApiError, match="note"):
+        manager.change_task_status(task["id"], "BLOCKED")
+
+
+def test_user_admin_calls(client: TestClient, team: Team) -> None:
+    admin = _signed_in(client, team.admin)
+    assert team.bob.id in {u["id"] for u in admin.list_users()}
+    assert team.bob.id in {u["id"] for u in _signed_in(client, team.manager).user_directory()}
+    assert admin.update_user(team.bob.id, {"role": "PROJECT_MANAGER"})["role"] == "PROJECT_MANAGER"
+    with pytest.raises(ApiError) as caught:
+        _signed_in(client, team.alice).user_directory()
+    assert caught.value.status_code == 403

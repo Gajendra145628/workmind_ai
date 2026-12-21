@@ -13,6 +13,7 @@ from ui.api_client import ApiError, WorkMindClient
 
 CLIENT_KEY = "api_client"
 USER_KEY = "user"
+FLASH_KEY = "flash_message"
 DEFAULT_API_URL = "http://localhost:8001"
 
 
@@ -32,8 +33,22 @@ def sign_in(email: str, password: str) -> None:
 
 
 def sign_out() -> None:
+    """Forget the token and everything the previous user saw (chat history, selections)."""
     client().logout()
-    st.session_state.pop(USER_KEY, None)
+    for key in list(st.session_state.keys()):
+        if key != CLIENT_KEY:
+            del st.session_state[key]
+
+
+def flash(message: str) -> None:
+    """Queue a message to show after the next rerun (a toast shown before rerun is lost)."""
+    st.session_state[FLASH_KEY] = message
+
+
+def show_flash() -> None:
+    message = st.session_state.pop(FLASH_KEY, None)
+    if message:
+        st.toast(message)
 
 
 def show_error(error: ApiError) -> None:

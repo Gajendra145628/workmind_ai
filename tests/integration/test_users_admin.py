@@ -128,3 +128,33 @@ def test_invalid_role_value_is_422(
         f"{API}/users/{target.id}", json={"role": "SUPERUSER"}, headers=headers_for(admin)
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [(Role.ADMIN, 200), (Role.PROJECT_MANAGER, 200), (Role.EMPLOYEE, 403)],
+)
+def test_directory_is_for_managers_and_admins(
+    client: TestClient,
+    make_user: Callable[..., User],
+    headers_for: Headers,
+    role: Role,
+    expected: int,
+) -> None:
+    resp = client.get(f"{API}/users/directory", headers=headers_for(make_user(role)))
+    assert resp.status_code == expected
+
+
+def test_directory_lists_active_users_without_account_details(
+    client: TestClient, make_user: Callable[..., User], headers_for: Headers
+) -> None:
+    manager = make_user(Role.PROJECT_MANAGER, full_name="Pat")
+    active = make_user(full_name="Active Annie")
+    gone = make_user(full_name="Gone Gary", is_active=False)
+
+    entries = client.get(f"{API}/users/directory", headers=headers_for(manager)).json()
+
+    by_id = {entry["id"]: entry for entry in entries}
+    assert active.id in by_id
+    assert gone.id not in by_id
+    assert set(by_id[active.id]) == {"id", "email", "full_name"}

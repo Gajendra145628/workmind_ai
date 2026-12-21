@@ -1,14 +1,15 @@
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AuthenticationError, BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password, verify_dummy_password, verify_password
 from app.models.user import Role, User
+from app.repositories.user_repository import UserRepository
 from app.schemas.user import UserAdminUpdate, UserCreate
 from app.services import audit_service
 
 INVALID_CREDENTIALS = "Incorrect email or password"
+EMAIL_TAKEN = "A user with this email already exists"
 
 
 def _normalize_email(email: str) -> str:
@@ -16,26 +17,30 @@ def _normalize_email(email: str) -> str:
 
 
 def get_by_email(db: Session, email: str) -> User | None:
-    return db.scalar(select(User).where(User.email == _normalize_email(email)))
+    return UserRepository(db).find_by_email(_normalize_email(email))
 
 
 def get_by_id(db: Session, user_id: int) -> User:
-    user = db.get(User, user_id)
+    user = UserRepository(db).find(user_id)
     if user is None:
         raise NotFoundError(f"User {user_id} not found")
     return user
 
 
 def list_users(db: Session) -> list[User]:
-    return list(db.scalars(select(User).order_by(User.id)))
+    return UserRepository(db).list_all()
+
+
+def list_active_users(db: Session) -> list[User]:
+    """Name-sorted directory of people who can still sign in."""
+    return UserRepository(db).list_active()
 
 
 def register(db: Session, data: UserCreate, *, role: Role = Role.EMPLOYEE) -> User:
     """Create a user. Self-registration always uses EMPLOYEE; only admins/scripts pass a role."""
     email = _normalize_email(data.email)
     if get_by_email(db, email) is not None:
-        raise ConflictError("A user with this email already exists")
-
+        raise ConflictError(EMAIL_TAKEN)
     user = User(
         email=email,
         full_name=data.full_name,
@@ -43,13 +48,7 @@ def register(db: Session, data: UserCreate, *, role: Role = Role.EMPLOYEE) -> Us
         role=role,
         is_active=True,
     )
-    db.add(user)
-    try:
-        db.flush()
-    except IntegrityError as exc:  # concurrent registration with the same email
-        db.rollback()
-        raise ConflictError("A user with this email already exists") from exc
-
+    _insert(db, user)
     audit_service.record(
         db,
         actor_id=user.id,
@@ -61,6 +60,15 @@ def register(db: Session, data: UserCreate, *, role: Role = Role.EMPLOYEE) -> Us
     db.commit()
     db.refresh(user)
     return user
+
+
+def _insert(db: Session, user: User) -> None:
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError as exc:  # concurrent registration with the same email
+        db.rollback()
+        raise ConflictError(EMAIL_TAKEN) from exc
 
 
 def authenticate(db: Session, email: str, password: str) -> User:
@@ -79,22 +87,9 @@ def authenticate(db: Session, email: str, password: str) -> User:
 
 def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUpdate) -> User:
     target = get_by_id(db, user_id)
-
     if target.id == actor.id:
-        # Prevent an admin from locking everyone out by demoting/deactivating themselves.
-        if changes.role is not None and changes.role != Role.ADMIN:
-            raise BusinessRuleError("Admins cannot change their own role")
-        if changes.is_active is False:
-            raise BusinessRuleError("Admins cannot deactivate themselves")
-
-    diff: dict[str, dict[str, object]] = {}
-    if changes.role is not None and changes.role != target.role:
-        diff["role"] = {"from": target.role.value, "to": changes.role.value}
-        target.role = changes.role
-    if changes.is_active is not None and changes.is_active != target.is_active:
-        diff["is_active"] = {"from": target.is_active, "to": changes.is_active}
-        target.is_active = changes.is_active
-
+        _ensure_no_self_lockout(changes)
+    diff = _apply_admin_changes(target, changes)
     if diff:
         audit_service.record(
             db,
@@ -107,3 +102,23 @@ def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUp
         db.commit()
         db.refresh(target)
     return target
+
+
+def _ensure_no_self_lockout(changes: UserAdminUpdate) -> None:
+    """An admin may not demote or deactivate themselves, so there is always an admin left."""
+    if changes.role is not None and changes.role != Role.ADMIN:
+        raise BusinessRuleError("Admins cannot change their own role")
+    if changes.is_active is False:
+        raise BusinessRuleError("Admins cannot deactivate themselves")
+
+
+def _apply_admin_changes(target: User, changes: UserAdminUpdate) -> dict[str, dict[str, object]]:
+    """Apply real changes to `target` and return them as {field: {from, to}} for the audit log."""
+    diff: dict[str, dict[str, object]] = {}
+    if changes.role is not None and changes.role != target.role:
+        diff["role"] = {"from": target.role.value, "to": changes.role.value}
+        target.role = changes.role
+    if changes.is_active is not None and changes.is_active != target.is_active:
+        diff["is_active"] = {"from": target.is_active, "to": changes.is_active}
+        target.is_active = changes.is_active
+    return diff

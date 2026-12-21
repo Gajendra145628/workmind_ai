@@ -7,8 +7,6 @@
 4. Return the answer with the sources, marking which ones the answer actually cited.
 """
 
-from sqlalchemy.orm import Session
-
 from app.ai.llm import LLMClient, LLMRequest
 from app.ai.prompts import (
     NO_ANSWER,
@@ -18,16 +16,16 @@ from app.ai.prompts import (
     cited_source_numbers,
 )
 from app.core.config import get_settings
-from app.kb.runtime import KnowledgeBase
-from app.models.user import User
 from app.schemas.document import SearchRequest, SearchResult
 from app.schemas.rag import AnswerSource, AskRequest, AskResponse
 from app.services.search_service import SearchService
 
 
 class RagService:
-    def __init__(self, db: Session, actor: User, kb: KnowledgeBase, llm: LLMClient) -> None:
-        self._search = SearchService(db, actor, kb)
+    """`search` is already scoped to the asking user, so retrieval can't cross projects."""
+
+    def __init__(self, search: SearchService, llm: LLMClient) -> None:
+        self._search = search
         self._llm = llm
 
     def ask(self, request: AskRequest) -> AskResponse:

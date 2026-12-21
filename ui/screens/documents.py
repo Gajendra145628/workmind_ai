@@ -8,29 +8,11 @@ from typing import Any
 
 import streamlit as st
 
-from ui import session, views
+from ui import session, views, widgets
 from ui.api_client import ApiError
 
 ACCEPTED_TYPES = ["pdf", "docx", "txt", "md"]
 REFRESH_SECONDS = 3
-
-
-def _is_manager(project_id: int, user: dict[str, Any]) -> bool:
-    if user["role"] == "ADMIN":
-        return True
-    members = session.client().list_members(project_id)
-    return any(
-        member["user_id"] == user["id"] and member["project_role"] == "MANAGER"
-        for member in members
-    )
-
-
-def _choose_project() -> dict[str, Any] | None:
-    projects = session.client().list_projects()
-    if not projects:
-        st.info("You're not in any project yet. Ask a project manager to add you.")
-        return None
-    return st.selectbox("Project", projects, format_func=lambda project: project["name"])
 
 
 def _upload_form(project_id: int) -> None:
@@ -89,28 +71,23 @@ def _document_actions(documents: list[dict[str, Any]]) -> None:
         )
         reindex_col, delete_col = st.columns(2)
         if reindex_col.button("Re-index", use_container_width=True):
-            _run_action(lambda: session.client().reindex_document(document["id"]), "Re-indexing…")
+            widgets.run_action(
+                lambda: session.client().reindex_document(document["id"]), "Re-indexing…"
+            )
         confirmed = delete_col.checkbox(f"Yes, delete {document['filename']}")
         if delete_col.button("Delete", disabled=not confirmed, use_container_width=True):
-            _run_action(lambda: session.client().delete_document(document["id"]), "Deleted.")
-
-
-def _run_action(action: Any, done_message: str) -> None:
-    try:
-        action()
-    except ApiError as error:
-        session.show_error(error)
-    else:
-        st.toast(done_message)
-        st.rerun(scope="app")
+            widgets.run_action(
+                lambda: session.client().delete_document(document["id"]), "Document deleted."
+            )
 
 
 st.title("📄 Documents")
 try:
     user = session.current_user()
-    project = _choose_project()
+    project = widgets.project_picker(key="documents_project")
     if project is not None:
-        can_manage = _is_manager(project["id"], user)
+        members = session.client().list_members(project["id"])
+        can_manage = widgets.is_project_manager(user, members)
         if can_manage and project["archived_at"] is None:
             _upload_form(project["id"])
         _document_list(project["id"], can_manage)

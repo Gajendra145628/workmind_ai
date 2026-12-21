@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
-from app.api.deps import AdminUser, CurrentUser, DbSession
-from app.schemas.user import UserAdminUpdate, UserRead
+from app.api.deps import AdminUser, CurrentUser, DbSession, ManagerUser
+from app.schemas.user import UserAdminUpdate, UserRead, UserSummary
 from app.services import user_service
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -15,6 +15,12 @@ def read_me(user: CurrentUser) -> UserRead:
 @router.get("", response_model=list[UserRead])
 def list_users(_: AdminUser, db: DbSession) -> list[UserRead]:
     return [UserRead.model_validate(u) for u in user_service.list_users(db)]
+
+
+@router.get("/directory", response_model=list[UserSummary])
+def user_directory(_: ManagerUser, db: DbSession) -> list[UserSummary]:
+    """Active users (name and email only), so managers can add people to their projects."""
+    return [UserSummary.model_validate(u) for u in user_service.list_active_users(db)]
 
 
 @router.patch("/{user_id}", response_model=UserRead)

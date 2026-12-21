@@ -16,6 +16,7 @@ from ui.navigation import screens_for  # noqa: E402
 
 def main() -> None:
     st.set_page_config(page_title="WorkMind AI", page_icon="🧠", layout="wide")
+    session.show_flash()
     user = session.current_user()
     if user is not None:
         _render_sidebar(user)

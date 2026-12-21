@@ -14,6 +14,7 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 | Knowledge base: upload, parsing, chunking, local embeddings, FAISS, semantic search | ✅ Done |
 | RAG answers with Gemini: cited sources, access-scoped, graceful when the AI is down | ✅ Done |
 | Streamlit UI: sign in / register, document upload & management, ask documents | ✅ Done |
+| Streamlit UI: projects & members, tasks & work updates, admin user management | ✅ Done |
 | LangGraph assistant (tasks + documents), meetings, reports | ⏳ Next |
 
 ## Local setup
@@ -38,19 +39,33 @@ cp .env.example .env        # then set JWT_SECRET to a long random value, and GE
 alembic upgrade head
 PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
 
-# 5. Run the API: Swagger UI at http://localhost:8001/docs
-uvicorn app.main:app --app-dir backend --reload --port 8001
-
-# 6. In a second terminal, run the UI at http://localhost:8501
-streamlit run ui/app.py
+# 5. Run the API and the UI together (Ctrl+C stops both)
+bash scripts/dev.sh
+#    UI:  http://localhost:8501      API docs (Swagger): http://localhost:8001/docs
 ```
 
-The UI calls the API at `WORKMIND_API_URL` (default `http://localhost:8001`). Without a
-`GEMINI_API_KEY` everything works except AI answers, which return a clear "not configured" message.
+To run them separately instead: `uvicorn app.main:app --app-dir backend --reload --port 8001` in one
+terminal and `streamlit run ui/app.py` in another. The UI calls the API at `WORKMIND_API_URL`
+(default `http://localhost:8001`). Without a `GEMINI_API_KEY` everything works except AI answers,
+which return a clear "not configured" message.
 
-**Try it:** create the admin (step 4), sign in to the UI as the admin, create a project in
-Swagger (`POST /projects`), then upload documents on the **Documents** page and ask about them on
-**Ask documents**. Employees register in the UI; add them to a project with `POST /projects/{id}/members`.
+### Try it in the browser
+
+1. Sign in as the admin (step 4). Open **Admin** to see every user.
+2. In another browser (or a private window), **Create account** for a colleague.
+3. As the admin: on **Admin**, make them a *Project manager* (or leave them an employee).
+4. On **Projects**, create a project, then add people under **Members** (as MEMBER or MANAGER).
+5. On **Documents**, upload files; on **Ask documents**, ask questions about them.
+6. On **Tasks**, create and assign tasks, move them through statuses (BLOCKED needs a note),
+   post progress updates, and watch the project's progress on **Projects**.
+
+| Screen | Everyone (in their projects) | Project managers | Admins |
+|---|---|---|---|
+| Ask documents | Ask with cited sources | | |
+| Projects | Progress, members | Create; edit, archive, add/remove members of projects they manage | All projects |
+| Tasks | View, create for themselves, update their own tasks | Assign, edit, archive | All projects |
+| Documents | View | Upload, re-index, delete | All projects |
+| Admin | | | Change roles, deactivate users |
 
 ## Tests
 
@@ -74,6 +89,7 @@ All routes are under `/api/v1` except health checks.
 | POST | `/auth/login` | anyone | OAuth2 password form (`username` = email), returns a JWT |
 | GET | `/users/me` | authenticated | Current user |
 | GET | `/users` | ADMIN | List users |
+| GET | `/users/directory` | PM, ADMIN | Active users' id, name and email, for adding project members |
 | PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves) |
 | POST | `/projects` | PM, ADMIN | Create a project; the creator becomes its MANAGER |
 | GET | `/projects` | authenticated | Projects you are a member of (admins: all); `?include_archived=true` |
@@ -162,7 +178,9 @@ backend/app/
 ui/
   app.py        Streamlit entry point and navigation
   api_client.py the only HTTP boundary to the API (raises ApiError)
-  screens/      login, ask, documents
+  screens/      login, ask, projects, tasks, documents, admin
+  views.py      pure formatting helpers; widgets.py shared Streamlit pieces
+scripts/dev.sh  start API + UI together
 migrations/   Alembic migrations
 tests/        unit/ (no external deps), integration/ (real PostgreSQL),
               ui/ (API client contract + Streamlit AppTest)
