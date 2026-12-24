@@ -16,12 +16,15 @@ class Screen:
 
 LOGIN = Screen("screens/login.py", "Sign in", "🔐", default=True)
 ASSISTANT = Screen("screens/assistant.py", "Assistant", "💬", default=True)
+STANDUP = Screen("screens/standup.py", "Stand-up", "🗓️")
 PROJECTS = Screen("screens/projects.py", "Projects", "📁")
 TASKS = Screen("screens/tasks.py", "Tasks", "✅")
+MEETINGS = Screen("screens/meetings.py", "Meetings", "📝")
+REPORTS = Screen("screens/reports.py", "Reports", "📊")
 DOCUMENTS = Screen("screens/documents.py", "Documents", "📄")
 ADMIN = Screen("screens/admin.py", "Admin", "🛡️")
 
-MEMBER_SCREENS = [ASSISTANT, PROJECTS, TASKS, DOCUMENTS]
+MEMBER_SCREENS = [ASSISTANT, STANDUP, PROJECTS, TASKS, MEETINGS, REPORTS, DOCUMENTS]
 
 
 def screens_for(user: dict[str, Any] | None) -> list[Screen]:

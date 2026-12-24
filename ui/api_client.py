@@ -12,8 +12,8 @@ import httpx
 
 API_PREFIX = "/api/v1"
 DEFAULT_TIMEOUT_SECONDS = 30.0
-# An assistant turn may call several tools and the language model (with retries).
-ASSISTANT_TIMEOUT_SECONDS = 120.0
+# Calls that wait for the language model (with retries); an assistant turn may also run tools.
+AI_TIMEOUT_SECONDS = 120.0
 NETWORK_ERROR_MESSAGE = "Can't reach the WorkMind API. Is the backend running?"
 
 Json = dict[str, Any]
@@ -116,6 +116,45 @@ class WorkMindClient:
         body = {"content": content, "task_id": task_id}
         return self._request("POST", f"/projects/{project_id}/work-updates", json=body)
 
+    # --- meetings -------------------------------------------------------------------------------
+
+    def list_meetings(self, project_id: int) -> list[Json]:
+        return self._request("GET", f"/projects/{project_id}/meetings")
+
+    def submit_meeting(self, project_id: int, title: str, notes: str) -> Json:
+        """Store the notes with an AI summary and proposed action items (no tasks yet)."""
+        body = {"title": title, "notes": notes}
+        path = f"/projects/{project_id}/meetings"
+        return self._request("POST", path, json=body, timeout=AI_TIMEOUT_SECONDS)
+
+    def update_action_item(self, meeting_id: int, item_id: int, changes: Json) -> Json:
+        path = f"/meetings/{meeting_id}/action-items/{item_id}"
+        return self._request("PATCH", path, json=changes)
+
+    def confirm_action_items(self, meeting_id: int, item_ids: list[int]) -> Json:
+        """Create a task for each item, all or nothing."""
+        body = {"item_ids": item_ids}
+        return self._request("POST", f"/meetings/{meeting_id}/confirm", json=body)
+
+    def reject_action_items(self, meeting_id: int, item_ids: list[int]) -> Json:
+        body = {"item_ids": item_ids}
+        return self._request("POST", f"/meetings/{meeting_id}/reject", json=body)
+
+    # --- reports and stand-ups ------------------------------------------------------------------
+
+    def project_report(self, project_id: int) -> Json:
+        path = f"/projects/{project_id}/report"
+        return self._request("POST", path, timeout=AI_TIMEOUT_SECONDS)
+
+    def draft_standup(self) -> Json:
+        return self._request("POST", "/me/standup/draft", timeout=AI_TIMEOUT_SECONDS)
+
+    def save_standup(self, content: str) -> Json:
+        return self._request("POST", "/me/standup", json={"content": content})
+
+    def my_standups(self) -> list[Json]:
+        return self._request("GET", "/me/standups")
+
     # --- users ----------------------------------------------------------------------------------
 
     def list_users(self) -> list[Json]:
@@ -158,9 +197,7 @@ class WorkMindClient:
     def send_message(self, conversation_id: int, content: str) -> Json:
         """The assistant's answer, with any sources it used and changes it proposed."""
         path = f"/chat/conversations/{conversation_id}/messages"
-        return self._request(
-            "POST", path, json={"content": content}, timeout=ASSISTANT_TIMEOUT_SECONDS
-        )
+        return self._request("POST", path, json={"content": content}, timeout=AI_TIMEOUT_SECONDS)
 
     def confirm_action(self, action_id: int) -> Json:
         return self._request("POST", f"/actions/{action_id}/confirm")

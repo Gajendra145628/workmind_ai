@@ -40,5 +40,5 @@ def send_message(
     you confirm them with `POST /actions/{id}/confirm`. Returns 503 (`llm_unavailable`) if the
     AI service is down or not configured; the question is then not stored.
     """
-    service = AssistantService(ToolContext(db=db, user=user, kb=kb), llm)
+    service = AssistantService(ToolContext(db=db, user=user, kb=kb, llm=llm))
     return service.send(conversation_id, message.content)

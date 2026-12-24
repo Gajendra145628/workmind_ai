@@ -11,7 +11,6 @@ from dataclasses import replace
 from sqlalchemy.orm import Session
 
 from app.ai.agent import AgentReply, Assistant
-from app.ai.llm import LLMClient
 from app.ai.messages import AssistantMessage, ChatMessage, UserMessage
 from app.ai.prompts import AssistantProfile, build_assistant_prompt, cited_source_numbers
 from app.ai.tools import Toolbox, ToolContext
@@ -89,16 +88,15 @@ class ConversationService:
 class AssistantService:
     """Runs one chat turn: history in, agent with tools, question and answer stored."""
 
-    def __init__(self, context: ToolContext, llm: LLMClient) -> None:
+    def __init__(self, context: ToolContext) -> None:
         self._context = context
-        self._llm = llm
         self._conversations = ConversationService(context.db, context.user)
 
     def send(self, conversation_id: int, question: str) -> MessageRead:
         conversation = self._conversations.get(conversation_id)
         history = self._conversations.history(conversation.id)
         toolbox = Toolbox(replace(self._context, conversation_id=conversation.id))
-        assistant = Assistant(self._llm, toolbox, self._system_prompt())
+        assistant = Assistant(self._context.llm, toolbox, self._system_prompt())
         reply = assistant.reply(history, question)
         return self._conversations.record_turn(conversation, question, reply)
 

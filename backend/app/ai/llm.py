@@ -4,6 +4,7 @@ Services depend on the `LLMClient` protocol only. `GeminiClient` adapts the goog
 `FakeLLM` lets tests (and offline demos) run without network access or API quota.
 """
 
+import enum
 import logging
 import time
 from collections.abc import Callable
@@ -20,11 +21,17 @@ RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 BACKOFF_BASE_SECONDS = 1.0
 
 
+class ResponseFormat(enum.Enum):
+    TEXT = "text/plain"
+    JSON = "application/json"
+
+
 @dataclass(frozen=True)
 class LLMRequest:
     system: str
     prompt: str
     temperature: float = 0.2
+    response_format: ResponseFormat = ResponseFormat.TEXT
 
 
 class LLMClient(Protocol):
@@ -97,7 +104,9 @@ class GeminiClient:
             model=self._model,
             contents=request.prompt,
             config=types.GenerateContentConfig(
-                system_instruction=request.system, temperature=request.temperature
+                system_instruction=request.system,
+                temperature=request.temperature,
+                response_mime_type=request.response_format.value,
             ),
         )
         text = (response.text or "").strip()

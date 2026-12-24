@@ -102,6 +102,31 @@ def test_assistant_conversation_and_confirmed_proposal(
     assert caught.value.status_code == 409
 
 
+def test_meeting_review_report_and_standup(client: TestClient, team: Team) -> None:
+    analysis = (
+        '{"summary": "Sync.", "action_items": [{"title": "Fix login", "owner": "Bob"}, '
+        '{"title": "Write docs"}]}'
+    )
+    llm = FakeLLM(responses=[analysis, "All fine."])
+    app.dependency_overrides[get_llm] = lambda: llm
+    ui = _signed_in(client, team.manager)
+
+    meeting = ui.submit_meeting(team.project.id, "Sync", "Bob fixes login. Docs needed.")
+    login, docs = (item["id"] for item in meeting["action_items"])
+    edited = ui.update_action_item(meeting["id"], docs, {"owner_id": team.alice.id})
+    assert edited["action_items"][1]["owner_id"] == team.alice.id
+    confirmed = ui.confirm_action_items(meeting["id"], [login])
+    assert confirmed["action_items"][0]["task_id"] is not None
+    assert ui.reject_action_items(meeting["id"], [docs])["action_items"][1]["status"] == "REJECTED"
+    assert [m["id"] for m in ui.list_meetings(team.project.id)] == [meeting["id"]]
+
+    report = ui.project_report(team.project.id)
+    assert (report["narrative"], report["metrics"]["total"]) == ("All fine.", 1)
+    assert ui.draft_standup()["draft"] == "All fine."
+    assert ui.save_standup("Did things")["content"] == "Did things"
+    assert [s["content"] for s in ui.my_standups()] == ["Did things"]
+
+
 def test_logout_forgets_the_token(client: TestClient, team: Team) -> None:
     ui = _signed_in(client, team.alice)
     ui.logout()

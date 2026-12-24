@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ai.agent import MAX_STEPS, STEP_LIMIT_ANSWER
@@ -14,6 +14,7 @@ from app.ai.llm import FakeLLM, UnconfiguredLLM
 from app.ai.messages import AssistantMessage, ToolCall, ToolResultMessage, UserMessage
 from app.ai.runtime import get_llm
 from app.main import app
+from app.models.meeting import Meeting
 from app.models.task import Task, TaskStatus, WorkUpdate
 from app.models.user import User
 from tests.conftest import Team, real_gemini
@@ -191,6 +192,43 @@ def test_project_metrics_tool(
 
     [result] = _tool_results(fake_llm)
     assert (result["total"], result["todo"], result["completion_pct"]) == (1, 1, 0.0)
+
+
+def test_project_report_tool(
+    client: TestClient,
+    team: Team,
+    headers_for: Headers,
+    fake_llm: FakeLLM,
+    make_task: Callable[..., Task],
+) -> None:
+    make_task(team.project, team.manager, "One")
+    fake_llm.responses = ["Apollo is on track."]
+    _script(fake_llm, ToolCall("generate_project_report", {"project_id": team.project.id}))
+
+    _ask(client, team.manager, headers_for, "write me a status report for Apollo")
+
+    [result] = _tool_results(fake_llm)
+    assert result["narrative"] == "Apollo is on track."
+    assert result["metrics"]["total"] == 1
+
+
+def test_summarize_meeting_tool_saves_nothing(
+    client: TestClient, team: Team, headers_for: Headers, fake_llm: FakeLLM, db: Session
+) -> None:
+    fake_llm.responses = [
+        '{"summary": "Quick sync.", "action_items": [{"title": "Fix login", "owner": "Bob"}]}'
+    ]
+    args = {"project_id": team.project.id, "title": "Sync", "notes": "Bob fixes login."}
+    _script(fake_llm, ToolCall("summarize_meeting", args))
+
+    _ask(client, team.alice, headers_for, "summarize these notes: Bob fixes login.")
+
+    [result] = _tool_results(fake_llm)
+    assert result["summary"] == "Quick sync."
+    assert result["action_items"][0]["owner"] == "Bob"
+    assert "Meetings page" in result["note"]
+    assert db.scalar(select(func.count()).select_from(Meeting)) == 0
+    assert db.scalar(select(func.count()).select_from(Task)) == 0
 
 
 def test_tools_respect_project_access(

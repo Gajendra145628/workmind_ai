@@ -188,3 +188,72 @@ def history_rows(history: list[Row], names: Mapping[int, str]) -> list[Row]:
         }
         for entry in history
     ]
+
+
+# --- meetings -----------------------------------------------------------------------------------
+
+ITEM_PROPOSED = "PROPOSED"
+ACTION_ITEM_BADGES = {
+    ITEM_PROPOSED: "📝 Proposed",
+    "CONFIRMED": "✅ Task created",
+    "REJECTED": "✖️ Rejected",
+}
+
+
+def meeting_label(meeting: Row) -> str:
+    return f"{meeting['title']} · {timestamp(meeting['created_at'])}"
+
+
+def proposed_items(meeting: Row) -> list[Row]:
+    return [item for item in meeting["action_items"] if item["status"] == ITEM_PROPOSED]
+
+
+def reviewed_items(meeting: Row) -> list[Row]:
+    return [item for item in meeting["action_items"] if item["status"] != ITEM_PROPOSED]
+
+
+def action_item_rows(items: list[Row], names: Mapping[int, str]) -> list[Row]:
+    return [
+        {
+            "Action item": item["title"],
+            "Owner": names.get(item["owner_id"]) or item["owner_text"] or UNASSIGNED,
+            "Due": item["due_date"] or "",
+            "Status": ACTION_ITEM_BADGES.get(item["status"], humanize(item["status"])),
+            "Task": f"#{item['task_id']}" if item["task_id"] else "",
+        }
+        for item in items
+    ]
+
+
+# --- reports ------------------------------------------------------------------------------------
+
+
+def task_summary_rows(tasks: list[Row], names: Mapping[int, str]) -> list[Row]:
+    """Compact task rows for reports (task summaries have no overdue flag)."""
+    return [
+        {
+            "ID": task["id"],
+            "Title": task["title"],
+            "Status": TASK_STATUS_BADGES.get(task["status"], task["status"]),
+            "Priority": PRIORITY_BADGES.get(task["priority"], task["priority"]),
+            "Assignee": names.get(task["assignee_id"], UNASSIGNED),
+            "Due": task["due_date"] or "",
+        }
+        for task in tasks
+    ]
+
+
+def report_markdown(project_name: str, report: Row) -> str:
+    """The report as a Markdown file: the numbers first, then the narrative if there is one."""
+    m = report["metrics"]
+    lines = [
+        f"# {project_name} status report ({m['as_of']})",
+        "",
+        f"- Tasks: {m['total']} ({m['completion_pct']}% complete)",
+        f"- To do: {m['todo']} · In progress: {m['in_progress']} · Blocked: {m['blocked']}"
+        f" · Completed: {m['completed']}",
+        f"- Overdue: {m['overdue']} · Due soon: {m['due_soon']}",
+    ]
+    if report["narrative"]:
+        lines += ["", report["narrative"]]
+    return "\n".join(lines) + "\n"

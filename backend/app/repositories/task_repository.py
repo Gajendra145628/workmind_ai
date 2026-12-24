@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import ColumnElement, Select, and_, func, select
 from sqlalchemy.orm import Session
@@ -24,6 +24,7 @@ class TaskFilter:
     due_after: date | None = None
     overdue_as_of: date | None = None
     due_soon_as_of: date | None = None
+    completed_since: datetime | None = None
     include_archived: bool = False
     limit: int = DEFAULT_PAGE_SIZE
     offset: int = 0
@@ -117,4 +118,6 @@ def _date_conditions(criteria: TaskFilter) -> list[ColumnElement[bool]]:
         conditions.append(overdue_condition(criteria.overdue_as_of))
     if criteria.due_soon_as_of is not None:
         conditions.append(due_soon_condition(criteria.due_soon_as_of))
+    if criteria.completed_since is not None:
+        conditions.append(Task.completed_at >= criteria.completed_since)
     return conditions

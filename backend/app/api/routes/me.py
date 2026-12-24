@@ -2,10 +2,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, LLMDep
+from app.models.standup import Standup
 from app.schemas.metrics import Dashboard
+from app.schemas.report import StandupCreate, StandupDraft, StandupRead
 from app.schemas.task import TaskListParams, TaskRead
 from app.services.metrics_service import MetricsService
+from app.services.standup_service import StandupService
 from app.services.task_service import TaskService
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -22,3 +25,22 @@ def my_tasks(
 @router.get("/dashboard", response_model=Dashboard)
 def my_dashboard(user: CurrentUser, db: DbSession) -> Dashboard:
     return MetricsService(db, user).dashboard()
+
+
+@router.post("/standup/draft", response_model=StandupDraft)
+def draft_standup(user: CurrentUser, db: DbSession, llm: LLMDep) -> StandupDraft:
+    """A stand-up drafted from your last day of activity. Nothing is saved: edit it, then
+    `POST /me/standup`. Without the AI service you get a plain draft (`ai_generated: false`)."""
+    return StandupService(db, user, llm).draft()
+
+
+@router.post("/standup", response_model=StandupRead)
+def save_standup(data: StandupCreate, user: CurrentUser, db: DbSession, llm: LLMDep) -> Standup:
+    """Save today's stand-up. Saving again on the same day replaces it."""
+    return StandupService(db, user, llm).save(data)
+
+
+@router.get("/standups", response_model=list[StandupRead])
+def my_standups(user: CurrentUser, db: DbSession, llm: LLMDep) -> list[Standup]:
+    """Your recent stand-ups, newest first."""
+    return StandupService(db, user, llm).recent()

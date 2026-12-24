@@ -36,6 +36,12 @@ class TaskService:
     # --- commands -------------------------------------------------------------------------------
 
     def create(self, project_id: int, data: TaskCreate) -> Task:
+        task = self.stage(project_id, data)
+        self._db.commit()
+        return task
+
+    def stage(self, project_id: int, data: TaskCreate) -> Task:
+        """Validate and add a task without committing, so callers can create several at once."""
         ensure_not_archived(self._access.viewable_project(project_id))
         self._ensure_assignable(project_id, data.assignee_id)
         _ensure_not_in_past(data.due_date)
@@ -49,7 +55,6 @@ class TaskService:
         self._db.flush()
         self._record_status(task, from_status=None, note=None)
         self._audit("task.created", task, {"title": task.title, "assignee_id": task.assignee_id})
-        self._db.commit()
         return task
 
     def update(self, task_id: int, changes: TaskUpdate) -> Task:

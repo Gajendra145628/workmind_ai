@@ -110,7 +110,53 @@ def chat_message(role: str, content: str, **extra: Any) -> Json:
     }
 
 
+def action_item(**overrides: Any) -> Json:
+    base = {
+        "id": 50,
+        "meeting_id": 60,
+        "title": "Book the launch pad",
+        "owner_text": "Al",
+        "owner_id": EMPLOYEE["id"],
+        "due_date": "2027-01-10",
+        "evidence": "Al will book the pad by Jan 10.",
+        "status": "PROPOSED",
+        "task_id": None,
+    }
+    return {**base, **overrides}
+
+
+def meeting(**overrides: Any) -> Json:
+    base = {
+        "id": 60,
+        "project_id": PROJECT["id"],
+        "title": "Launch sync",
+        "notes": "Al will book the pad by Jan 10.",
+        "summary": "We planned the launch.",
+        "decisions": ["Launch in January"],
+        "risks": [],
+        "open_questions": ["Weather?"],
+        "created_by": MANAGER["id"],
+        "created_at": CREATED,
+        "action_items": [action_item()],
+    }
+    return {**base, **overrides}
+
+
+def standup(**overrides: Any) -> Json:
+    base = {
+        "id": 70,
+        "user_id": EMPLOYEE["id"],
+        "standup_date": "2026-12-23",
+        "content": "Yesterday: tested the valve.",
+        "created_at": CREATED,
+        "updated_at": CREATED,
+    }
+    return {**base, **overrides}
+
+
 METRICS = {
+    "project_id": PROJECT["id"],
+    "as_of": "2026-12-24",
     "total": 4,
     "todo": 1,
     "in_progress": 1,
@@ -119,7 +165,21 @@ METRICS = {
     "overdue": 1,
     "due_soon": 2,
     "completion_pct": 25.0,
-    "overdue_tasks": [{"title": "Fix fuel valve"}],
+    "overdue_tasks": [task(id=8, title="Fix fuel valve")],
+    "blocked_tasks": [task(status="BLOCKED")],
+    "due_soon_tasks": [],
+}
+REPORT = {
+    "metrics": METRICS,
+    "narrative": "Apollo is mostly on track.",
+    "narrative_error": None,
+    "generated_at": CREATED,
+}
+DRAFT = {
+    "standup_date": "2026-12-24",
+    "draft": "**Yesterday**\n- Tested the valve",
+    "ai_generated": True,
+    "facts": {},
 }
 
 
@@ -136,6 +196,10 @@ class FakeClient:
     reply: Json = field(
         default_factory=lambda: chat_message("ASSISTANT", "Fridays [1].", sources=[SOURCE])
     )
+    meetings: list[Json] = field(default_factory=list)
+    report: Json = field(default_factory=lambda: REPORT)
+    draft: Json = field(default_factory=lambda: DRAFT)
+    standups: list[Json] = field(default_factory=list)
     calls: list[tuple[str, tuple[Any, ...]]] = field(default_factory=list)
 
     def _record(self, name: str, *args: Any) -> None:
@@ -238,6 +302,42 @@ class FakeClient:
     def reject_action(self, action_id: int) -> Json:
         self._record("reject_action", action_id)
         return action(id=action_id, status="REJECTED")
+
+    # meetings
+    def list_meetings(self, project_id: int) -> list[Json]:
+        return self.meetings
+
+    def submit_meeting(self, project_id: int, title: str, notes: str) -> Json:
+        self._record("submit_meeting", project_id, title, notes)
+        return meeting(title=title, notes=notes)
+
+    def update_action_item(self, meeting_id: int, item_id: int, changes: Json) -> Json:
+        self._record("update_action_item", meeting_id, item_id, changes)
+        return meeting()
+
+    def confirm_action_items(self, meeting_id: int, item_ids: list[int]) -> Json:
+        self._record("confirm_action_items", meeting_id, item_ids)
+        return meeting()
+
+    def reject_action_items(self, meeting_id: int, item_ids: list[int]) -> Json:
+        self._record("reject_action_items", meeting_id, item_ids)
+        return meeting()
+
+    # reports and stand-ups
+    def project_report(self, project_id: int) -> Json:
+        self._record("project_report", project_id)
+        return self.report
+
+    def draft_standup(self) -> Json:
+        self._record("draft_standup")
+        return self.draft
+
+    def save_standup(self, content: str) -> Json:
+        self._record("save_standup", content)
+        return standup(content=content)
+
+    def my_standups(self) -> list[Json]:
+        return self.standups
 
 
 def screen(path: str, fake: FakeClient, user: Json | None = None) -> AppTest:

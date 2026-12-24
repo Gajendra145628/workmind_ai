@@ -16,7 +16,8 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 | Streamlit UI: sign in / register, document upload & management | ✅ Done |
 | Streamlit UI: projects & members, tasks & work updates, admin user management | ✅ Done |
 | LangGraph assistant: tasks, metrics and documents as tools, confirm-before-write, chat history, Assistant page | ✅ Done |
-| Meetings, reports, Typer CLI | ⏳ Next |
+| Meetings (notes → reviewed action items → tasks), project reports, daily stand-ups | ✅ Done |
+| Typer ops CLI, seed data, end-to-end tests | ⏳ Next |
 
 ## Local setup
 
@@ -62,12 +63,19 @@ which return a clear "not configured" message.
 7. On **Assistant**, ask things like *"What are my overdue tasks?"*, *"What do the docs say
    about deployment?"* or *"Mark task 12 as in progress"*. Changes appear as a card:
    press **Confirm** to apply them.
+8. On **Meetings**, paste meeting notes and press **Analyze notes**. Check the proposed action
+   items (owner, due date, title), untick any you don't want, then **Create tasks for selected**.
+9. On **Reports**, press **Generate report** for a project; on **Stand-up**, draft today's
+   stand-up from your activity, edit it, and save it.
 
 | Screen | Everyone (in their projects) | Project managers | Admins |
 |---|---|---|---|
 | Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | |
+| Stand-up | Draft from your own activity, edit, save (one per day) | | |
 | Projects | Progress, members | Create; edit, archive, add/remove members of projects they manage | All projects |
 | Tasks | View, create for themselves, update their own tasks | Assign, edit, archive | All projects |
+| Meetings | Read; add notes; review the items of meetings they added | Review any meeting's items | All projects |
+| Reports | Generate and download a project report | | All projects |
 | Documents | View | Upload, re-index, delete | All projects |
 | Admin | | | Change roles, deactivate users |
 
@@ -104,12 +112,21 @@ All routes are under `/api/v1` except health checks.
 | GET / POST | `/projects/{id}/tasks` | member | List with filters / create a task |
 | GET / POST | `/projects/{id}/work-updates` | member | List / post progress notes |
 | GET | `/projects/{id}/metrics` | member | Status counts, overdue, due soon, completion % |
+| POST | `/projects/{id}/report` | member | Metrics plus an AI-written summary; `narrative: null` (with `narrative_error`) if the AI is down |
+| GET / POST | `/projects/{id}/meetings` | member | List meetings / `{"title", "notes"}`: store notes with an AI summary and *proposed* action items |
+| GET | `/meetings/{id}` | member | Meeting with summary, decisions, risks, open questions and action items |
+| PATCH | `/meetings/{id}/action-items/{item_id}` | author, manager | Edit a proposed item's `title`, `owner_id`, `due_date` |
+| POST | `/meetings/{id}/confirm` | author, manager | `{"item_ids"}`: create a task per item, all or nothing |
+| POST | `/meetings/{id}/reject` | author, manager | `{"item_ids"}`: discard proposals |
 | GET / PATCH | `/tasks/{id}` | member / manager | View / edit task fields |
 | POST | `/tasks/{id}/status` | assignee, manager | Change status (validated transitions; BLOCKED needs a note) |
 | POST | `/tasks/{id}/archive` | manager | Archive a task |
 | GET | `/tasks/{id}/history` | member | Status change history |
 | GET | `/me/tasks` | authenticated | Tasks assigned to me, same filters as project tasks |
 | GET | `/me/dashboard` | authenticated | My open-task counts, overdue, due soon, projects, recent updates |
+| POST | `/me/standup/draft` | authenticated | Draft today's stand-up from my last 24 h (plain template if the AI is down); saves nothing |
+| POST | `/me/standup` | authenticated | `{"content"}`: save today's stand-up (saving again replaces it) |
+| GET | `/me/standups` | authenticated | My recent stand-ups |
 | POST | `/projects/{id}/documents` | manager | Upload PDF/DOCX/TXT/MD (multipart `file`); returns 202, indexing runs in the background |
 | GET | `/projects/{id}/documents` | member | List documents with status (`PROCESSING` / `READY` / `FAILED` + `error`) |
 | POST | `/projects/{id}/documents/rebuild-index` | manager | Re-embed all stored chunks into a fresh FAISS index |
@@ -185,6 +202,8 @@ your question + recent history (PostgreSQL)
 | `get_my_tasks` | Your tasks across projects (status / overdue filters) |
 | `get_project_tasks` | One project's tasks, with assignee names |
 | `get_project_metrics` | Counts, completion %, blocked / overdue / due-soon tasks |
+| `generate_project_report` | A project report: exact metrics plus a written summary |
+| `summarize_meeting` | Summary, decisions, action items, risks of pasted notes (saves nothing) |
 | `update_task_status` | **Proposes** a status change |
 | `add_task_update` | **Proposes** a progress note on a task |
 
@@ -200,6 +219,25 @@ your question + recent history (PostgreSQL)
 - `RUN_LIVE_TESTS=1 python -m pytest -m live` (with `GEMINI_API_KEY`) runs one real tool-calling
   conversation against Gemini.
 
+### Meetings, reports and stand-ups
+
+```
+notes → Gemini (JSON mode) → validated summary, decisions, action items, risks, open questions
+      → stored; action items are PROPOSED, owners matched to project members
+      → reviewer edits / rejects / confirms → confirmed items become tasks (one transaction)
+```
+
+- **Nothing invented is trusted:** the model's JSON is validated before anything is stored
+  (bad output → 502 `llm_bad_output`, nothing saved). A due date is kept only if it's a real
+  date; an owner is linked only on an exact name/email or an unambiguous first name.
+- **Tasks follow the normal rules:** confirming goes through the task service, so employees
+  can still only assign tasks to themselves, and a past due date is refused. If one item can't
+  become a task, none do, and every item stays PROPOSED for you to fix.
+- **Reports:** every number comes from SQL and is quoted to the model, which only writes prose.
+  If the AI is down you still get the numbers.
+- **Stand-ups:** drafted from your completed tasks and progress notes of the last 24 hours, your
+  in-progress and blocked tasks. Without the AI you get a plain draft from the same facts.
+
 ## Project layout
 
 ```
@@ -208,8 +246,8 @@ backend/app/
   db/           SQLAlchemy base, session, enum column helper
   models/       ORM models (with small domain rules, e.g. task transitions)
   schemas/      Pydantic request/response models
-  ai/           LLM boundary (Gemini adapter, fake, unconfigured), prompts,
-                LangGraph agent and its tools
+  ai/           LLM boundary (Gemini adapter, fake, unconfigured), prompts, JSON output
+                validation, LangGraph agent and its tools
   kb/           parsers, chunker, embedder, FAISS store, file store (all vendor libraries live here)
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
@@ -218,7 +256,7 @@ backend/app/
 ui/
   app.py        Streamlit entry point and navigation
   api_client.py the only HTTP boundary to the API (raises ApiError)
-  screens/      login, assistant, projects, tasks, documents, admin
+  screens/      login, assistant, stand-up, projects, tasks, meetings, reports, documents, admin
   views.py      pure formatting helpers; widgets.py shared Streamlit pieces
 scripts/dev.sh  start API + UI together
 migrations/   Alembic migrations

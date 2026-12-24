@@ -65,6 +65,13 @@ class LLMUnavailableError(AppError):
     code = "llm_unavailable"
 
 
+class LLMOutputError(AppError):
+    """The language model answered, but not in the structure we asked for."""
+
+    status_code = 502
+    code = "llm_bad_output"
+
+
 class IndexUnavailableError(AppError):
     """The vector index can't be used as-is (e.g. built with a different embedding model)."""
 

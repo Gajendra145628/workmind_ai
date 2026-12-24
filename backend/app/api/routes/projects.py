@@ -3,10 +3,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, LLMDep
 from app.repositories.task_repository import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.schemas.metrics import ProjectMetrics
 from app.schemas.project import MemberAdd, MemberRead, ProjectCreate, ProjectRead, ProjectUpdate
+from app.schemas.report import ProjectReport
 from app.schemas.task import (
     TaskCreate,
     TaskListParams,
@@ -16,6 +17,7 @@ from app.schemas.task import (
 )
 from app.services.metrics_service import MetricsService
 from app.services.project_service import ProjectService
+from app.services.report_service import ReportService
 from app.services.task_service import TaskService
 from app.services.work_update_service import WorkUpdateService
 
@@ -96,7 +98,7 @@ def list_project_tasks(
     return [TaskRead.model_validate(t) for t in tasks]
 
 
-# --- work updates and metrics -------------------------------------------------------------------
+# --- work updates, metrics and reports ----------------------------------------------------------
 
 
 @router.post(
@@ -128,3 +130,13 @@ def list_work_updates(
 @router.get("/{project_id}/metrics", response_model=ProjectMetrics)
 def project_metrics(project_id: int, user: CurrentUser, db: DbSession) -> ProjectMetrics:
     return MetricsService(db, user).project_metrics(project_id)
+
+
+@router.post("/{project_id}/report", response_model=ProjectReport)
+def project_report(project_id: int, user: CurrentUser, db: DbSession, llm: LLMDep) -> ProjectReport:
+    """Metrics from the database plus an AI-written summary of them.
+
+    The metrics are always returned. If the AI service is unavailable, `narrative` is null and
+    `narrative_error` says why.
+    """
+    return ReportService(db, user, llm).project_report(project_id)

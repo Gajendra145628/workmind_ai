@@ -10,11 +10,14 @@ from app.models.conversation import (
     PendingAction,
 )
 from app.models.document import Document, DocumentChunk, DocumentStatus
+from app.models.meeting import ActionItemStatus, Meeting, MeetingActionItem
 from app.models.project import Project, ProjectMember, ProjectRole, ProjectStatus
+from app.models.standup import Standup
 from app.models.task import Task, TaskPriority, TaskStatus, TaskStatusHistory, WorkUpdate
 from app.models.user import Role, User
 
 __all__ = [
+    "ActionItemStatus",
     "ActionKind",
     "ActionStatus",
     "AuditLog",
@@ -23,6 +26,8 @@ __all__ = [
     "Document",
     "DocumentChunk",
     "DocumentStatus",
+    "Meeting",
+    "MeetingActionItem",
     "MessageRole",
     "PendingAction",
     "Project",
@@ -30,6 +35,7 @@ __all__ = [
     "ProjectRole",
     "ProjectStatus",
     "Role",
+    "Standup",
     "Task",
     "TaskPriority",
     "TaskStatus",

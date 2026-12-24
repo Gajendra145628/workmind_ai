@@ -21,6 +21,7 @@ from app.ai.messages import (
 )
 from app.ai.prompts import NO_PROJECTS, AssistantProfile, build_assistant_prompt
 from app.ai.tool_schema import tool_parameters
+from app.ai.tools import TOOL_SPECS
 from app.core.errors import LLMUnavailableError
 from app.models.task import TaskStatus
 
@@ -47,6 +48,22 @@ def test_tool_parameters_inline_enums_and_flatten_optionals() -> None:
         "type": "string",
     }
     assert schema["properties"]["note"] == {"type": "string", "default": None, "description": "Why"}
+
+
+class _Titled(BaseModel):
+    title: str
+
+
+def test_a_field_named_title_is_kept() -> None:
+    schema = tool_parameters(_Titled)
+    assert schema["properties"] == {"title": {"type": "string"}}
+    assert schema["required"] == ["title"]
+
+
+def test_every_assistant_tool_declares_its_required_fields() -> None:
+    for spec in TOOL_SPECS:
+        params = spec.parameters
+        assert set(params.get("required", [])) <= set(params["properties"]), spec.name
 
 
 # --- Gemini mapping ------------------------------------------------------------------------------

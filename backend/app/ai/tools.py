@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
+from app.ai.llm import LLMClient
 from app.ai.messages import ToolCall, ToolResultMessage, ToolSpec
 from app.ai.tool_schema import tool_parameters
 from app.core.errors import AppError
@@ -22,16 +23,22 @@ from app.kb.runtime import KnowledgeBase
 from app.models.task import Task, TaskStatus
 from app.models.user import User
 from app.schemas.document import QUERY_MAX_LENGTH, SearchResult
+from app.schemas.meeting import MEETING_NOTES_MAX_LENGTH, MEETING_TITLE_MAX_LENGTH, MeetingCreate
 from app.schemas.task import NOTE_MAX_LENGTH, StatusChange, TaskListParams
+from app.services.meeting_service import MeetingService
 from app.services.metrics_service import MetricsService
 from app.services.pending_action_service import PendingActionService
 from app.services.project_service import ProjectService
 from app.services.rag_service import retrieve_relevant
+from app.services.report_service import ReportService
 from app.services.search_service import SearchService
 from app.services.task_service import TaskService
 
 TASK_RESULT_LIMIT = 50
 AWAITING_CONFIRMATION = "awaiting_user_confirmation"
+MEETING_NOT_SAVED = (
+    "Not saved. To turn these action items into tasks, submit the notes on the Meetings page."
+)
 
 
 # --- argument models (their JSON schemas are what the model sees) --------------------------------
@@ -54,6 +61,14 @@ class ProjectTasksArgs(MyTasksArgs):
 
 class ProjectArgs(BaseModel):
     project_id: int
+
+
+class MeetingNotesArgs(BaseModel):
+    project_id: int
+    title: str = Field(min_length=1, max_length=MEETING_TITLE_MAX_LENGTH)
+    notes: str = Field(
+        min_length=1, max_length=MEETING_NOTES_MAX_LENGTH, description="The notes, verbatim"
+    )
 
 
 class TaskStatusArgs(BaseModel):
@@ -79,6 +94,7 @@ class ToolContext:
     db: Session
     user: User
     kb: KnowledgeBase
+    llm: LLMClient
     conversation_id: int | None = None
 
 
@@ -157,6 +173,17 @@ class Toolbox:
         )
         return metrics.model_dump(mode="json")
 
+    def _project_report(self, args: ProjectArgs) -> dict[str, Any]:
+        ctx = self.context
+        report = ReportService(ctx.db, ctx.user, ctx.llm).project_report(args.project_id)
+        return report.model_dump(mode="json", exclude={"generated_at"})
+
+    def _summarize_meeting(self, args: MeetingNotesArgs) -> dict[str, Any]:
+        ctx = self.context
+        notes = MeetingCreate(title=args.title, notes=args.notes)
+        analysis = MeetingService(ctx.db, ctx.user, ctx.llm).analyze(args.project_id, notes)
+        return {**analysis.model_dump(mode="json"), "note": MEETING_NOT_SAVED}
+
     # --- write tools (proposals only) -------------------------------------------------------
 
     def _propose_status(self, args: TaskStatusArgs) -> dict[str, Any]:
@@ -225,6 +252,19 @@ TOOL_DEFINITIONS = (
         "Task counts, completion percentage, and blocked/overdue/due-soon tasks for one project.",
         ProjectArgs,
         Toolbox._project_metrics,
+    ),
+    ToolDefinition(
+        "generate_project_report",
+        "A status report for one project: exact metrics plus a written summary.",
+        ProjectArgs,
+        Toolbox._project_report,
+    ),
+    ToolDefinition(
+        "summarize_meeting",
+        "Summarize meeting notes the user pasted: decisions, action items with owners and due "
+        "dates, risks and open questions. Does not save anything or create tasks.",
+        MeetingNotesArgs,
+        Toolbox._summarize_meeting,
     ),
     ToolDefinition(
         "update_task_status",

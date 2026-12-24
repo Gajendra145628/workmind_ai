@@ -11,6 +11,7 @@ from app.api.routes import (
     documents,
     health,
     me,
+    meetings,
     projects,
     rag,
     tasks,
@@ -48,7 +49,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(health.router)
-    for module in (auth, users, me, projects, tasks, documents, rag, chat, actions):
+    for module in (auth, users, me, projects, tasks, meetings, documents, rag, chat, actions):
         app.include_router(module.router, prefix=settings.api_prefix)
     return app
 

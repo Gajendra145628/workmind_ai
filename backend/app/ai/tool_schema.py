@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 DEFS_KEY = "$defs"
 REF_KEY = "$ref"
+PROPERTIES_KEY = "properties"
 DROPPED_KEYS = frozenset({"title", DEFS_KEY})
 
 
@@ -28,7 +29,16 @@ def _simplify(node: Any, defs: dict[str, Any]) -> Any:
         return _simplify(defs[node[REF_KEY].rsplit("/", 1)[-1]], defs)
     if "anyOf" in node:
         node = _without_null_option(node)
-    return {key: _simplify(value, defs) for key, value in node.items() if key not in DROPPED_KEYS}
+    return {
+        key: _simplify_properties(value, defs) if key == PROPERTIES_KEY else _simplify(value, defs)
+        for key, value in node.items()
+        if key not in DROPPED_KEYS
+    }
+
+
+def _simplify_properties(properties: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    """Property names are field names, not schema keywords: a field called `title` stays."""
+    return {name: _simplify(schema, defs) for name, schema in properties.items()}
 
 
 def _without_null_option(node: dict[str, Any]) -> dict[str, Any]:
