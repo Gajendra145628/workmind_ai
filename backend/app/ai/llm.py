@@ -8,11 +8,13 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
+from app.ai.messages import AssistantMessage, ChatRequest
 from app.core.errors import LLMUnavailableError
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 BACKOFF_BASE_SECONDS = 1.0
@@ -28,6 +30,10 @@ class LLMRequest:
 class LLMClient(Protocol):
     def generate(self, request: LLMRequest) -> str:
         """Return the model's text. Raises LLMUnavailableError if the model can't answer."""
+        ...
+
+    def chat(self, request: ChatRequest) -> AssistantMessage:
+        """Return the model's next turn: text, tool calls, or both. Raises LLMUnavailableError."""
         ...
 
 
@@ -64,9 +70,15 @@ class GeminiClient:
         return cls(sdk_client, settings)
 
     def generate(self, request: LLMRequest) -> str:
+        return self._with_retries(lambda: self._generate_once(request))
+
+    def chat(self, request: ChatRequest) -> AssistantMessage:
+        return self._with_retries(lambda: self._chat_once(request))
+
+    def _with_retries(self, call: Callable[[], T]) -> T:
         for attempt in range(1, self._max_retries + 1):
             try:
-                return self._generate_once(request)
+                return call()
             except Exception as exc:  # classified below and re-raised, never swallowed
                 if not _is_retryable(exc) or attempt == self._max_retries:
                     raise _as_unavailable(exc) from exc
@@ -93,31 +105,66 @@ class GeminiClient:
             raise LLMUnavailableError("The language model returned an empty response")
         return text
 
+    def _chat_once(self, request: ChatRequest) -> AssistantMessage:
+        from app.ai import gemini_mapping  # needs the SDK, so loaded only when Gemini is used
+
+        response = self._client.models.generate_content(
+            model=self._model,
+            contents=gemini_mapping.to_contents(request.messages),
+            config=gemini_mapping.to_config(request),
+        )
+        reply = gemini_mapping.to_assistant_message(response)
+        if not reply.text and not reply.wants_tools:
+            raise LLMUnavailableError("The language model returned an empty response")
+        return reply
+
+
+NOT_CONFIGURED_MESSAGE = (
+    "The AI assistant is not configured: set GEMINI_API_KEY in .env and restart the API"
+)
+
 
 class UnconfiguredLLM:
     """Stands in when no API key is set, so non-AI features keep working."""
 
     def generate(self, request: LLMRequest) -> str:
-        raise LLMUnavailableError(
-            "The AI assistant is not configured: set GEMINI_API_KEY in .env and restart the API"
-        )
+        raise LLMUnavailableError(NOT_CONFIGURED_MESSAGE)
+
+    def chat(self, request: ChatRequest) -> AssistantMessage:
+        raise LLMUnavailableError(NOT_CONFIGURED_MESSAGE)
 
 
 @dataclass
 class FakeLLM:
-    """Deterministic stand-in. Returns `responses` in order (the last one repeats), or calls
-    `respond` if given. Every request is recorded in `requests` for assertions."""
+    """Deterministic stand-in for tests and offline demos.
+
+    `generate` returns `responses` in order (the last one repeats), or calls `respond` if given.
+    `chat` does the same with `chat_replies`, so tests can script tool calls turn by turn.
+    Every request is recorded (`requests`, `chat_requests`) for assertions.
+    """
 
     responses: list[str] = field(default_factory=lambda: ["This is a fake answer [1]."])
     respond: Callable[[LLMRequest], str] | None = None
     requests: list[LLMRequest] = field(default_factory=list)
+    chat_replies: list[AssistantMessage] = field(
+        default_factory=lambda: [AssistantMessage(text="This is a fake answer.")]
+    )
+    chat_requests: list[ChatRequest] = field(default_factory=list)
 
     def generate(self, request: LLMRequest) -> str:
         self.requests.append(request)
         if self.respond is not None:
             return self.respond(request)
-        index = min(len(self.requests) - 1, len(self.responses) - 1)
-        return self.responses[index]
+        return _scripted(self.responses, len(self.requests))
+
+    def chat(self, request: ChatRequest) -> AssistantMessage:
+        self.chat_requests.append(request)
+        return _scripted(self.chat_replies, len(self.chat_requests))
+
+
+def _scripted(replies: list[T], call_number: int) -> T:
+    """The reply for the n-th call; the last reply repeats once the script runs out."""
+    return replies[min(call_number, len(replies)) - 1]
 
 
 def _status_code(exc: Exception) -> int | None:

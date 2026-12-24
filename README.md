@@ -13,9 +13,10 @@ The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
 | Projects, members, tasks, status history, work updates, metrics, dashboard | ✅ Done |
 | Knowledge base: upload, parsing, chunking, local embeddings, FAISS, semantic search | ✅ Done |
 | RAG answers with Gemini: cited sources, access-scoped, graceful when the AI is down | ✅ Done |
-| Streamlit UI: sign in / register, document upload & management, ask documents | ✅ Done |
+| Streamlit UI: sign in / register, document upload & management | ✅ Done |
 | Streamlit UI: projects & members, tasks & work updates, admin user management | ✅ Done |
-| LangGraph assistant (tasks + documents), meetings, reports | ⏳ Next |
+| LangGraph assistant: tasks, metrics and documents as tools, confirm-before-write, chat history, Assistant page | ✅ Done |
+| Meetings, reports, Typer CLI | ⏳ Next |
 
 ## Local setup
 
@@ -55,13 +56,16 @@ which return a clear "not configured" message.
 2. In another browser (or a private window), **Create account** for a colleague.
 3. As the admin: on **Admin**, make them a *Project manager* (or leave them an employee).
 4. On **Projects**, create a project, then add people under **Members** (as MEMBER or MANAGER).
-5. On **Documents**, upload files; on **Ask documents**, ask questions about them.
+5. On **Documents**, upload files.
 6. On **Tasks**, create and assign tasks, move them through statuses (BLOCKED needs a note),
    post progress updates, and watch the project's progress on **Projects**.
+7. On **Assistant**, ask things like *"What are my overdue tasks?"*, *"What do the docs say
+   about deployment?"* or *"Mark task 12 as in progress"*. Changes appear as a card:
+   press **Confirm** to apply them.
 
 | Screen | Everyone (in their projects) | Project managers | Admins |
 |---|---|---|---|
-| Ask documents | Ask with cited sources | | |
+| Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | |
 | Projects | Progress, members | Create; edit, archive, add/remove members of projects they manage | All projects |
 | Tasks | View, create for themselves, update their own tasks | Assign, edit, archive | All projects |
 | Documents | View | Upload, re-index, delete | All projects |
@@ -113,6 +117,11 @@ All routes are under `/api/v1` except health checks.
 | POST | `/documents/{id}/reindex` | manager | Re-parse and re-index one document |
 | POST | `/search` | authenticated | `{"query", "project_id"?, "k"?}`: semantic search over projects you can read |
 | POST | `/rag/ask` | authenticated | `{"question", "project_id"?}`: answer from your documents with numbered, cited sources; 503 `llm_unavailable` if the AI is down |
+| GET / POST | `/chat/conversations` | authenticated | Your conversations / start one |
+| GET | `/chat/conversations/{id}/messages` | owner | Messages with sources and proposed actions |
+| POST | `/chat/conversations/{id}/messages` | owner | `{"content"}`: ask the assistant; returns its answer, sources and `actions` (PENDING) |
+| POST | `/actions/{id}/confirm` | owner | Apply a proposed change (409 if already decided) |
+| POST | `/actions/{id}/reject` | owner | Discard a proposed change |
 
 Task list filters: `status` (repeatable), `priority`, `assignee_id`, `due_before`, `due_after`, `overdue=true`, `include_archived=true`, `limit`, `offset`.
 
@@ -161,6 +170,36 @@ question → semantic search over your projects (top RAG_TOP_K) → drop matches
 - Tests use `FakeLLM` (`LLM_PROVIDER=fake`), so they never call a paid API. With a key,
   `RUN_LIVE_TESTS=1 GEMINI_API_KEY=... python -m pytest -m live` runs one real Gemini test.
 
+### AI assistant (LangGraph)
+
+```
+your question + recent history (PostgreSQL)
+   → agent node: Gemini decides to answer, or to call tools
+   → tools node: runs the tools as *you* (same permissions as the API) → back to the agent
+   → … at most 6 model calls → answer, sources, proposed changes
+```
+
+| Tool | What it does |
+|---|---|
+| `search_project_documents` | Semantic search over documents you can read; results are numbered sources the answer cites as [n] |
+| `get_my_tasks` | Your tasks across projects (status / overdue filters) |
+| `get_project_tasks` | One project's tasks, with assignee names |
+| `get_project_metrics` | Counts, completion %, blocked / overdue / due-soon tasks |
+| `update_task_status` | **Proposes** a status change |
+| `add_task_update` | **Proposes** a progress note on a task |
+
+- **Confirm before write:** the two write tools only create a *pending action*, after checking
+  the change is allowed right now. Nothing changes until you press **Confirm**, which runs the
+  normal task service (all rules and the audit log apply). Confirming twice gives 409;
+  someone else's action gives 404; a change that's no longer valid fails and stays pending.
+- **No impersonation:** tools are bound to the signed-in user; no tool takes a user id.
+- **Errors go back to the model:** no access, bad arguments or a rule violation come back as
+  a tool error the assistant explains, instead of failing the turn.
+- **History:** questions and answers are stored per conversation (private to you); the last
+  20 messages are replayed to the model. If the AI is down, the turn returns 503 and stores nothing.
+- `RUN_LIVE_TESTS=1 python -m pytest -m live` (with `GEMINI_API_KEY`) runs one real tool-calling
+  conversation against Gemini.
+
 ## Project layout
 
 ```
@@ -169,7 +208,8 @@ backend/app/
   db/           SQLAlchemy base, session, enum column helper
   models/       ORM models (with small domain rules, e.g. task transitions)
   schemas/      Pydantic request/response models
-  ai/           LLM boundary (Gemini adapter, fake, unconfigured) and prompts
+  ai/           LLM boundary (Gemini adapter, fake, unconfigured), prompts,
+                LangGraph agent and its tools
   kb/           parsers, chunker, embedder, FAISS store, file store (all vendor libraries live here)
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
@@ -178,7 +218,7 @@ backend/app/
 ui/
   app.py        Streamlit entry point and navigation
   api_client.py the only HTTP boundary to the API (raises ApiError)
-  screens/      login, ask, projects, tasks, documents, admin
+  screens/      login, assistant, projects, tasks, documents, admin
   views.py      pure formatting helpers; widgets.py shared Streamlit pieces
 scripts/dev.sh  start API + UI together
 migrations/   Alembic migrations

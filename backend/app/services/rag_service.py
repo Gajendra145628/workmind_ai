@@ -49,13 +49,16 @@ class RagService:
         )
 
     def _retrieve(self, request: AskRequest) -> list[SearchResult]:
-        settings = get_settings()
-        results = self._search.search(
-            SearchRequest(
-                query=request.question, project_id=request.project_id, k=settings.rag_top_k
-            )
-        )
-        return [result for result in results if result.score >= settings.rag_min_score]
+        return retrieve_relevant(self._search, request.question, request.project_id)
+
+
+def retrieve_relevant(
+    search: SearchService, query: str, project_id: int | None
+) -> list[SearchResult]:
+    """The top matches for `query` that are similar enough to ground an answer."""
+    settings = get_settings()
+    results = search.search(SearchRequest(query=query, project_id=project_id, k=settings.rag_top_k))
+    return [result for result in results if result.score >= settings.rag_min_score]
 
 
 def _to_source_text(result: SearchResult) -> SourceText:

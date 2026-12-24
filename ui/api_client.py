@@ -12,8 +12,8 @@ import httpx
 
 API_PREFIX = "/api/v1"
 DEFAULT_TIMEOUT_SECONDS = 30.0
-# Answers wait on retrieval plus the language model (with retries), so allow longer.
-ASK_TIMEOUT_SECONDS = 120.0
+# An assistant turn may call several tools and the language model (with retries).
+ASSISTANT_TIMEOUT_SECONDS = 120.0
 NETWORK_ERROR_MESSAGE = "Can't reach the WorkMind API. Is the backend running?"
 
 Json = dict[str, Any]
@@ -144,11 +144,29 @@ class WorkMindClient:
     def reindex_document(self, document_id: int) -> Json:
         return self._request("POST", f"/documents/{document_id}/reindex")
 
-    # --- AI -------------------------------------------------------------------------------------
+    # --- assistant ------------------------------------------------------------------------------
 
-    def ask(self, question: str, project_id: int | None = None) -> Json:
-        body = {"question": question, "project_id": project_id}
-        return self._request("POST", "/rag/ask", json=body, timeout=ASK_TIMEOUT_SECONDS)
+    def list_conversations(self) -> list[Json]:
+        return self._request("GET", "/chat/conversations")
+
+    def start_conversation(self) -> Json:
+        return self._request("POST", "/chat/conversations", json={})
+
+    def conversation_messages(self, conversation_id: int) -> list[Json]:
+        return self._request("GET", f"/chat/conversations/{conversation_id}/messages")
+
+    def send_message(self, conversation_id: int, content: str) -> Json:
+        """The assistant's answer, with any sources it used and changes it proposed."""
+        path = f"/chat/conversations/{conversation_id}/messages"
+        return self._request(
+            "POST", path, json={"content": content}, timeout=ASSISTANT_TIMEOUT_SECONDS
+        )
+
+    def confirm_action(self, action_id: int) -> Json:
+        return self._request("POST", f"/actions/{action_id}/confirm")
+
+    def reject_action(self, action_id: int) -> Json:
+        return self._request("POST", f"/actions/{action_id}/reject")
 
     # --- plumbing -------------------------------------------------------------------------------
 

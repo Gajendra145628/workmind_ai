@@ -1,5 +1,6 @@
 """Contract tests: the UI client against the real API (TestClient is an httpx.Client)."""
 
+from collections.abc import Callable
 from datetime import date
 
 import httpx
@@ -7,8 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ai.llm import FakeLLM
+from app.ai.messages import AssistantMessage, ToolCall
 from app.ai.runtime import get_llm
 from app.main import app
+from app.models.task import Task
 from app.models.user import Role, User
 from tests.conftest import DEFAULT_PASSWORD, Team
 from ui.api_client import NETWORK_ERROR_MESSAGE, ApiError, WorkMindClient
@@ -71,15 +74,32 @@ def test_employee_upload_is_refused(kb_client: TestClient, team: Team) -> None:
     assert caught.value.status_code == 403
 
 
-def test_ask_returns_answer_and_sources(kb_client: TestClient, team: Team) -> None:
-    app.dependency_overrides[get_llm] = lambda: FakeLLM(responses=["Fridays [1]."])
-    ui = _signed_in(kb_client, team.manager)
-    ui.upload_document(team.project.id, "notes.md", b"# Deploy\nWe deploy Fridays with Helm.")
+def test_assistant_conversation_and_confirmed_proposal(
+    client: TestClient, team: Team, make_task: Callable[..., Task]
+) -> None:
+    task = make_task(team.project, team.manager, "Fix login", assignee_id=team.alice.id)
+    proposal = ToolCall("update_task_status", {"task_id": task.id, "status": "IN_PROGRESS"})
+    llm = FakeLLM(
+        chat_replies=[
+            AssistantMessage(tool_calls=(proposal,)),
+            AssistantMessage(text="Press Confirm to start it."),
+        ]
+    )
+    app.dependency_overrides[get_llm] = lambda: llm
+    ui = _signed_in(client, team.alice)
 
-    response = ui.ask("deploy Fridays Helm", team.project.id)
+    conversation = ui.start_conversation()
+    reply = ui.send_message(conversation["id"], "start task")
+    [action] = reply["actions"]
 
-    assert response["answer"] == "Fridays [1]."
-    assert response["sources"][0]["document_name"] == "notes.md"
+    assert reply["content"] == "Press Confirm to start it."
+    assert [c["title"] for c in ui.list_conversations()] == ["start task"]
+    assert len(ui.conversation_messages(conversation["id"])) == 2
+    assert ui.confirm_action(action["id"])["status"] == "CONFIRMED"
+    assert ui.my_tasks()[0]["status"] == "IN_PROGRESS"
+    with pytest.raises(ApiError) as caught:
+        ui.reject_action(action["id"])
+    assert caught.value.status_code == 409
 
 
 def test_logout_forgets_the_token(client: TestClient, team: Team) -> None:

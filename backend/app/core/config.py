@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # LLM. "fake" returns canned text (tests / offline demos); "gemini" needs GEMINI_API_KEY.
     llm_provider: Literal["gemini", "fake"] = "gemini"
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash"
     llm_timeout_seconds: float = Field(default=60, gt=0)
     llm_max_retries: int = Field(default=3, ge=1, le=6)
 

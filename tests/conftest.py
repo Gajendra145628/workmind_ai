@@ -34,6 +34,7 @@ from sqlalchemy import Engine, create_engine, text  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.ai.llm import GeminiClient, GeminiSettings  # noqa: E402
 from app.api.deps import get_ingestion_runner  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
@@ -233,3 +234,19 @@ def kb_client(client: TestClient, db: Session, kb: KnowledgeBase) -> TestClient:
         lambda document_id: IngestionService(db, kb).ingest(document_id)
     )
     return client
+
+
+# --- language model -----------------------------------------------------------------------------
+
+
+def real_gemini() -> GeminiClient:
+    """A real Gemini client for `live` tests; needs GEMINI_API_KEY in the environment."""
+    settings = get_settings()
+    return GeminiClient.from_settings(
+        GeminiSettings(
+            api_key=os.environ["GEMINI_API_KEY"],
+            model=settings.gemini_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            max_retries=settings.llm_max_retries,
+        )
+    )

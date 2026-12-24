@@ -75,6 +75,41 @@ def task(**overrides: Any) -> Json:
     return {**base, **overrides}
 
 
+SOURCE = {
+    "number": 1,
+    "cited": True,
+    "document_name": "handbook.pdf",
+    "page": 3,
+    "section": None,
+    "excerpt": "We deploy on Fridays.",
+}
+
+
+def action(**overrides: Any) -> Json:
+    base = {
+        "id": 30,
+        "kind": "UPDATE_TASK_STATUS",
+        "summary": "Move task #7 'Write launch checklist' from TODO to IN_PROGRESS",
+        "payload": {},
+        "status": "PENDING",
+        "created_at": CREATED,
+        "resolved_at": None,
+    }
+    return {**base, **overrides}
+
+
+def chat_message(role: str, content: str, **extra: Any) -> Json:
+    return {
+        "id": 0,
+        "role": role,
+        "content": content,
+        "sources": [],
+        "actions": [],
+        "created_at": CREATED,
+        **extra,
+    }
+
+
 METRICS = {
     "total": 4,
     "todo": 1,
@@ -96,6 +131,11 @@ class FakeClient:
     documents: list[Json] = field(default_factory=list)
     tasks: list[Json] = field(default_factory=lambda: [task()])
     login_error: ApiError | None = None
+    conversations: list[Json] = field(default_factory=list)
+    messages: list[Json] = field(default_factory=list)
+    reply: Json = field(
+        default_factory=lambda: chat_message("ASSISTANT", "Fridays [1].", sources=[SOURCE])
+    )
     calls: list[tuple[str, tuple[Any, ...]]] = field(default_factory=list)
 
     def _record(self, name: str, *args: Any) -> None:
@@ -172,18 +212,32 @@ class FakeClient:
         self._record("update_user", user_id, changes)
         return {}
 
-    # AI
-    def ask(self, question: str, project_id: int | None) -> Json:
-        self._record("ask", question, project_id)
-        source = {
-            "number": 1,
-            "cited": True,
-            "document_name": "handbook.pdf",
-            "page": 3,
-            "section": None,
-            "excerpt": "We deploy on Fridays.",
-        }
-        return {"answer": "Fridays [1].", "grounded": True, "sources": [source]}
+    # assistant
+    def list_conversations(self) -> list[Json]:
+        return self.conversations
+
+    def start_conversation(self) -> Json:
+        self._record("start_conversation")
+        conversation = {"id": 42, "title": "New conversation"}
+        self.conversations.insert(0, conversation)
+        return conversation
+
+    def conversation_messages(self, conversation_id: int) -> list[Json]:
+        self._record("conversation_messages", conversation_id)
+        return self.messages
+
+    def send_message(self, conversation_id: int, content: str) -> Json:
+        self._record("send_message", conversation_id, content)
+        self.messages += [chat_message("USER", content), self.reply]
+        return self.reply
+
+    def confirm_action(self, action_id: int) -> Json:
+        self._record("confirm_action", action_id)
+        return action(id=action_id, status="CONFIRMED")
+
+    def reject_action(self, action_id: int) -> Json:
+        self._record("reject_action", action_id)
+        return action(id=action_id, status="REJECTED")
 
 
 def screen(path: str, fake: FakeClient, user: Json | None = None) -> AppTest:

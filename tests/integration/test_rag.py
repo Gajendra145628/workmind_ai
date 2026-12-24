@@ -4,15 +4,14 @@ from collections.abc import Callable
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai.llm import FakeLLM, GeminiClient, GeminiSettings, LLMRequest
+from app.ai.llm import FakeLLM, LLMRequest
 from app.ai.prompts import NO_ANSWER
 from app.ai.runtime import get_llm
-from app.core.config import get_settings
 from app.core.errors import LLMUnavailableError
 from app.main import app
 from app.models.project import Project
 from app.models.user import User
-from tests.conftest import Team
+from tests.conftest import Team, real_gemini
 
 API = "/api/v1"
 Headers = Callable[[User], dict[str, str]]
@@ -140,15 +139,7 @@ def test_ask_requires_login_and_a_question(
 def test_real_gemini_answers_from_sources(
     kb_client: TestClient, team: Team, headers_for: Headers
 ) -> None:
-    settings = get_settings()
-    gemini = GeminiClient.from_settings(
-        GeminiSettings(
-            api_key=os.environ["GEMINI_API_KEY"],
-            model=settings.gemini_model,
-            timeout_seconds=settings.llm_timeout_seconds,
-            max_retries=settings.llm_max_retries,
-        )
-    )
+    gemini = real_gemini()
     app.dependency_overrides[get_llm] = lambda: gemini
     _upload(kb_client, team.project.id, team.manager, headers_for, "handbook.md", HANDBOOK)
 

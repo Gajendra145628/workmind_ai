@@ -1,15 +1,25 @@
-"""Login, Ask and Documents screens, plus routing and view helpers."""
+"""Login, Assistant and Documents screens, plus routing and view helpers."""
 
 from typing import Any
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from tests.ui.fakes import ADMIN, EMPLOYEE, MANAGER, UI_DIR, FakeClient, document, screen
+from tests.ui.fakes import (
+    ADMIN,
+    EMPLOYEE,
+    MANAGER,
+    UI_DIR,
+    FakeClient,
+    action,
+    chat_message,
+    document,
+    screen,
+)
 from ui import navigation, views
 from ui.api_client import ApiError
-from ui.navigation import ASK, DOCUMENTS, LOGIN, screens_for
-from ui.session import USER_KEY
+from ui.navigation import ASSISTANT, DOCUMENTS, LOGIN, screens_for
+from ui.session import CLIENT_KEY, USER_KEY
 
 # --- routing ------------------------------------------------------------------------------------
 
@@ -62,30 +72,94 @@ def test_failed_login_shows_the_api_message() -> None:
     assert USER_KEY not in at.session_state
 
 
-# --- ask ----------------------------------------------------------------------------------------
+# --- assistant ----------------------------------------------------------------------------------
 
 
-def test_question_shows_answer_with_cited_sources() -> None:
+def test_first_question_starts_a_conversation_and_shows_the_answer() -> None:
     fake = FakeClient()
-    at = screen(ASK.path, fake, MANAGER).run()
+    at = screen(ASSISTANT.path, fake, MANAGER).run()
     at.chat_input[0].set_value("When do we deploy?").run()
 
     assert not at.exception
-    assert fake.called("ask") == [("When do we deploy?", None)]
-    assert [m.markdown[0].value for m in at.chat_message] == ["When do we deploy?", "Fridays [1]."]
+    assert fake.called("start_conversation") == [()]
+    assert fake.called("send_message") == [(42, "When do we deploy?")]
+    assert at.selectbox[0].value == 42  # the new conversation is now selected
+    # AppTest keeps the pre-rerun echo of the question as a stale trailing element; only
+    # the conversation loaded after the rerun matters here.
+    stored = [m.markdown[0].value for m in at.chat_message[:2]]
+    assert stored == ["When do we deploy?", "Fridays [1]."]
     assert "[1] handbook.pdf · page 3" in at.chat_message[1].expander[0].markdown[0].value
+
+
+def test_new_chat_shows_examples_and_loads_nothing() -> None:
+    fake = FakeClient(conversations=[{"id": 5, "title": "Old chat"}])
+    at = screen(ASSISTANT.path, fake, MANAGER).run()
+
+    assert at.selectbox[0].value == views.NEW_CHAT
+    assert at.selectbox[0].options == ["New chat", "Old chat"]
+    assert "What are my overdue tasks?" in at.markdown[0].value
+    assert fake.called("conversation_messages") == []
+
+
+def _with_proposal(status: str) -> AppTest:
+    reply = chat_message("ASSISTANT", "Please confirm.", actions=[action(status=status)])
+    fake = FakeClient(conversations=[{"id": 5, "title": "Tasks"}], messages=[reply])
+    at = screen(ASSISTANT.path, fake, EMPLOYEE).run()
+    at.selectbox[0].set_value(5).run()
+    return at
+
+
+def test_pending_proposal_can_be_confirmed() -> None:
+    at = _with_proposal("PENDING")
+    fake: FakeClient = at.session_state[CLIENT_KEY]
+
+    assert "from TODO to IN_PROGRESS" in at.chat_message[0].markdown[1].value
+    at.button(key="confirm_30").click().run()
+
+    assert fake.called("confirm_action") == [(30,)]
+    assert not at.exception
+
+
+def test_pending_proposal_can_be_rejected() -> None:
+    at = _with_proposal("PENDING")
+    fake: FakeClient = at.session_state[CLIENT_KEY]
+
+    at.button(key="reject_30").click().run()
+
+    assert fake.called("reject_action") == [(30,)]
+
+
+def test_resolved_proposal_shows_its_outcome_without_buttons() -> None:
+    at = _with_proposal("CONFIRMED")
+
+    assert at.chat_message[0].caption[0].value == "✅ Confirmed"
+    assert not [b for b in at.button if b.key and b.key.startswith("confirm_")]
+
+
+def test_assistant_error_is_shown() -> None:
+    fake = FakeClient()
+    fake.send_message = _raise(ApiError(503, "The AI service is unavailable"))  # type: ignore[method-assign]
+    at = screen(ASSISTANT.path, fake, MANAGER).run()
+    at.chat_input[0].set_value("hello").run()
+
+    assert at.error[0].value == "The AI service is unavailable"
 
 
 def test_expired_session_signs_the_user_out_and_clears_state() -> None:
     fake = FakeClient()
-    fake.list_projects = _raise(ApiError(401, "Token expired"))  # type: ignore[method-assign]
-    at = screen(ASK.path, fake, MANAGER)
-    at.session_state["chat_history"] = [{"role": "user", "content": "secret question"}]
+    fake.list_conversations = _raise(ApiError(401, "Token expired"))  # type: ignore[method-assign]
+    at = screen(ASSISTANT.path, fake, MANAGER)
+    at.session_state["leftover"] = "previous user's data"
     at.run()
 
     assert USER_KEY not in at.session_state
-    assert at.session_state["chat_history"] == []  # recreated empty by the re-run
+    assert "leftover" not in at.session_state
     assert fake.called("logout") == [()]
+
+
+def test_action_badges() -> None:
+    assert views.action_badge({"status": "PENDING"}) == "⏳ Waiting for your OK"
+    assert views.action_badge({"status": "SOMETHING_NEW"}) == "Something new"
 
 
 def _raise(error: ApiError):

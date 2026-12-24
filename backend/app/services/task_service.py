@@ -66,13 +66,7 @@ class TaskService:
         return task
 
     def change_status(self, task_id: int, change: StatusChange) -> Task:
-        task = self.get_for_progress_update(task_id)
-        if task.status == change.status:
-            raise ConflictError(f"Task is already {change.status.value}")
-        if not task.can_transition_to(change.status):
-            raise ConflictError(
-                f"Cannot move a task from {task.status.value} to {change.status.value}"
-            )
+        task = self.check_status_change(task_id, change)
         previous = task.status
         task.transition_to(change.status)
         self._record_status(task, from_status=previous, note=change.note)
@@ -107,6 +101,17 @@ class TaskService:
                 "Only the assignee or a project manager can update this task"
             )
         self._ensure_writable(task)
+        return task
+
+    def check_status_change(self, task_id: int, change: StatusChange) -> Task:
+        """The task, if the actor may apply `change` to it now; raises the reason otherwise."""
+        task = self.get_for_progress_update(task_id)
+        if task.status == change.status:
+            raise ConflictError(f"Task is already {change.status.value}")
+        if not task.can_transition_to(change.status):
+            raise ConflictError(
+                f"Cannot move a task from {task.status.value} to {change.status.value}"
+            )
         return task
 
     def status_history(self, task_id: int) -> list[TaskStatusHistory]:
