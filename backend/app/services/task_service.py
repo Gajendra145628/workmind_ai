@@ -9,6 +9,7 @@ Who can do what (admins count as managers of every project):
 - Archived tasks, and all tasks in archived projects, are read-only.
 """
 
+from dataclasses import replace
 from datetime import date
 
 from sqlalchemy.orm import Session
@@ -132,9 +133,8 @@ class TaskService:
         project_ids = (
             None if self._actor.is_admin else self._projects.member_project_ids(self._actor.id)
         )
-        return self._tasks.search(
-            to_task_filter(params, project_ids=project_ids, assignee_id=self._actor.id)
-        )
+        mine = to_task_filter(params, project_ids=project_ids, assignee_id=self._actor.id)
+        return self._tasks.search(replace(mine, active_projects_only=not params.include_archived))
 
     # --- helpers --------------------------------------------------------------------------------
 

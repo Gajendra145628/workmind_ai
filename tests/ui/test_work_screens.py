@@ -42,8 +42,6 @@ def _widget(elements: Any, label: str) -> Any:
 def test_empty_project_invites_notes_and_submits_them() -> None:
     fake = FakeClient()
     at = _run(MEETINGS.path, fake, MANAGER)
-    assert "No meetings yet" in at.info[0].value
-
     _widget(at.text_input, "Meeting title").input("Launch sync")
     _widget(at.text_area, "Notes").input("Al books the pad.")
     _button(at, "Analyze notes").click().run()
@@ -63,8 +61,8 @@ def test_notes_need_a_title_and_text() -> None:
 def test_reviewer_edits_and_creates_tasks() -> None:
     fake = FakeClient(meetings=[meeting()])
     at = _run(MEETINGS.path, fake, MANAGER)
-    assert at.subheader[0].value == "Launch sync"
-    assert "From the notes" in at.caption[-1].value
+    assert at.tabs[0].label == "Action items (1 to review)"
+    assert any("From the notes" in caption.value for caption in at.caption)
 
     _widget(at.text_input, "Title").input("Book pad 39A")
     _widget(at.date_input, "Due date").set_value(date(2027, 1, 12))
@@ -88,6 +86,18 @@ def test_reviewer_rejects_only_the_kept_items() -> None:
     assert fake.called("update_action_item") == []
 
 
+def test_notes_can_be_added_when_there_are_meetings_already() -> None:
+    fake = FakeClient(meetings=[meeting()])
+    at = _run(MEETINGS.path, fake, MANAGER)
+    _button(at, "Add notes").click().run()
+    _widget(at.text_input, "Meeting title").input("Retro")
+    _widget(at.text_area, "Notes").input("Went well.")
+    _button(at, "Analyze notes").click().run()
+    assert not at.exception, at.exception
+    assert fake.called("submit_meeting") == [(PROJECT["id"], "Retro", "Went well.")]
+    assert at.selectbox(key="selected_meeting").value == 60  # back on the meeting it created
+
+
 def test_nothing_selected_asks_for_a_choice() -> None:
     fake = FakeClient(meetings=[meeting()])
     at = _run(MEETINGS.path, fake, MANAGER)
@@ -108,7 +118,7 @@ def test_reviewed_items_show_their_task() -> None:
     done = action_item(status="CONFIRMED", task_id=99)
     at = _run(MEETINGS.path, FakeClient(meetings=[meeting(action_items=[done])]), MANAGER)
     row = at.dataframe[0].value.iloc[0]
-    assert (row["Status"], row["Task"]) == ("✅ Task created", "#99")
+    assert (row["Status"], row["Task"]) == ("Task created", "#99")
 
 
 def test_failed_confirm_shows_the_api_message() -> None:
@@ -136,7 +146,7 @@ def test_report_shows_numbers_and_summary() -> None:
     assert fake.called("project_report") == [(PROJECT["id"],)]
     assert [m.label for m in at.metric][:2] == ["Tasks", "To do"]
     assert "Apollo is mostly on track." in [m.value for m in at.markdown]
-    assert [e.label for e in at.expander] == ["Blocked (1)", "Overdue (1)", "Due soon (0)"]
+    assert [t.label for t in at.tabs] == ["Blocked (1)", "Overdue (1)", "Due soon (0)"]
 
 
 def test_report_without_narrative_explains_why() -> None:
@@ -161,7 +171,7 @@ def test_draft_fills_the_editor_and_saves() -> None:
     at = _run(STANDUP.path, fake, EMPLOYEE)
     assert "haven't saved" in at.caption[-1].value
 
-    _button(at, "Draft today's stand-up").click().run()
+    _button(at, "Draft with AI").click().run()
     editor = _widget(at.text_area, "Your stand-up")
     assert editor.value == "**Yesterday**\n- Tested the valve"
 
@@ -174,7 +184,7 @@ def test_draft_fills_the_editor_and_saves() -> None:
 def test_plain_draft_is_flagged() -> None:
     draft = {"standup_date": "2026-12-24", "draft": "x", "ai_generated": False, "facts": {}}
     at = _run(STANDUP.path, FakeClient(draft=draft), EMPLOYEE)
-    _button(at, "Draft today's stand-up").click().run()
+    _button(at, "Draft with AI").click().run()
     assert "plain draft" in at.info[0].value
 
 
@@ -188,4 +198,4 @@ def test_empty_standup_is_not_saved() -> None:
 
 def test_recent_standups_are_listed() -> None:
     at = _run(STANDUP.path, FakeClient(standups=[standup()]), EMPLOYEE)
-    assert at.expander[0].label.startswith("2026-12-23")
+    assert at.expander[0].label.startswith("23 Dec 2026")

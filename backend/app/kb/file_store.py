@@ -27,7 +27,8 @@ class ValidatedUpload:
 
 def validate_upload(filename: str, content: bytes, max_bytes: int) -> ValidatedUpload:
     """Check name, size and that the bytes really are the claimed type."""
-    safe_name = PurePath(filename.replace("\\", "/")).name.strip()[:FILENAME_MAX_LENGTH]
+    portable_name = filename.replace("\\", "/").replace("\x00", "")
+    safe_name = PurePath(portable_name).name.strip()[:FILENAME_MAX_LENGTH]
     extension = PurePath(safe_name).suffix.lower()
     if extension not in SUPPORTED_EXTENSIONS:
         allowed = ", ".join(SUPPORTED_EXTENSIONS)

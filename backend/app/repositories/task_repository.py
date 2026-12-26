@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import ColumnElement, Select, and_, func, select
 from sqlalchemy.orm import Session
 
+from app.models.project import Project
 from app.models.task import Task, TaskPriority, TaskStatus, TaskStatusHistory
 
 DUE_SOON_DAYS = 3
@@ -26,6 +27,7 @@ class TaskFilter:
     due_soon_as_of: date | None = None
     completed_since: datetime | None = None
     include_archived: bool = False
+    active_projects_only: bool = False
     limit: int = DEFAULT_PAGE_SIZE
     offset: int = 0
 
@@ -99,6 +101,9 @@ def _membership_conditions(criteria: TaskFilter) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if criteria.project_ids is not None:
         conditions.append(Task.project_id.in_(criteria.project_ids))
+    if criteria.active_projects_only:
+        active = select(Project.id).where(Project.archived_at.is_(None))
+        conditions.append(Task.project_id.in_(active))
     if criteria.assignee_id is not None:
         conditions.append(Task.assignee_id == criteria.assignee_id)
     if criteria.statuses is not None:

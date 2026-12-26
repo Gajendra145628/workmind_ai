@@ -1,7 +1,7 @@
 """Extract text from supported document formats, keeping page / section information."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -13,6 +13,7 @@ from app.core.errors import DocumentParseError
 
 MARKDOWN_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 SECTION_MAX_LENGTH = 300
+NUL = "\x00"  # some PDFs and text files contain it, but PostgreSQL can't store it
 
 
 @dataclass(frozen=True)
@@ -95,10 +96,16 @@ def parse_document(path: Path, extension: str) -> list[ParsedSection]:
     parser = PARSERS.get(extension)
     if parser is None:
         raise DocumentParseError(f"No parser for {extension} files")
-    sections = parser.parse(path)
+    cleaned = [_without_nul(section) for section in parser.parse(path)]
+    sections = [section for section in cleaned if section.text]
     if not sections:
         raise DocumentParseError("The document contains no extractable text")
     return sections
+
+
+def _without_nul(section: ParsedSection) -> ParsedSection:
+    heading = section.section.replace(NUL, "") if section.section else None
+    return replace(section, text=section.text.replace(NUL, "").strip(), section=heading)
 
 
 class _SectionBuilder:

@@ -19,6 +19,8 @@ T = TypeVar("T")
 
 RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 BACKOFF_BASE_SECONDS = 1.0
+DAILY_QUOTA_ID = "PerDay"  # part of the quota name in Gemini's 429 when the day's limit is used up
+INVALID_KEY_REASON = "API_KEY_INVALID"  # Gemini reports a bad key as a plain 400
 
 
 class ResponseFormat(enum.Enum):
@@ -181,8 +183,14 @@ def _status_code(exc: Exception) -> int | None:
     return code if isinstance(code, int) else None
 
 
+def _is_daily_limit(exc: Exception) -> bool:
+    return _status_code(exc) == 429 and DAILY_QUOTA_ID in str(exc)
+
+
 def _is_retryable(exc: Exception) -> bool:
     if isinstance(exc, LLMUnavailableError):
+        return False
+    if _is_daily_limit(exc):  # waiting a few seconds can't help
         return False
     status = _status_code(exc)
     if status is not None:
@@ -195,10 +203,15 @@ def _is_retryable(exc: Exception) -> bool:
 def _as_unavailable(exc: Exception) -> LLMUnavailableError:
     if isinstance(exc, LLMUnavailableError):
         return exc
+    if _is_daily_limit(exc):
+        return LLMUnavailableError(
+            "Today's free Gemini limit for this model is used up. Try again tomorrow, or set "
+            "another model as GEMINI_MODEL"
+        )
     status = _status_code(exc)
     if status == 429:
         return LLMUnavailableError("The AI service is rate-limited right now; try again shortly")
-    if status in (401, 403):
+    if status in (401, 403) or INVALID_KEY_REASON in str(exc):
         return LLMUnavailableError("The AI service rejected the API key; check GEMINI_API_KEY")
     if status == 404:
         return LLMUnavailableError("The configured Gemini model was not found; check GEMINI_MODEL")

@@ -136,9 +136,12 @@ class MeetingService:
         return generate_structured(self._llm, request, MeetingAnalysis)
 
     def _create_task(self, meeting: Meeting, item: MeetingActionItem) -> None:
-        task = TaskService(self._db, self._actor).stage(
-            meeting.project_id, _task_for(meeting, item)
-        )
+        try:
+            task = TaskService(self._db, self._actor).stage(
+                meeting.project_id, _task_for(meeting, item)
+            )
+        except AppError as exc:
+            raise type(exc)(f"'{item.title}': {exc.message}") from exc
         item.task_id = task.id
         item.status = ActionItemStatus.CONFIRMED
 

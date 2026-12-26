@@ -6,7 +6,14 @@ from fastapi import APIRouter, Query, status
 from app.api.deps import CurrentUser, DbSession, LLMDep
 from app.repositories.task_repository import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from app.schemas.metrics import ProjectMetrics
-from app.schemas.project import MemberAdd, MemberRead, ProjectCreate, ProjectRead, ProjectUpdate
+from app.schemas.project import (
+    MemberAdd,
+    MemberRead,
+    MemberRoleUpdate,
+    ProjectCreate,
+    ProjectRead,
+    ProjectUpdate,
+)
 from app.schemas.report import ProjectReport
 from app.schemas.task import (
     TaskCreate,
@@ -72,6 +79,16 @@ def list_members(project_id: int, user: CurrentUser, db: DbSession) -> list[Memb
 )
 def add_member(project_id: int, data: MemberAdd, user: CurrentUser, db: DbSession) -> MemberRead:
     return MemberRead.model_validate(ProjectService(db, user).add_member(project_id, data))
+
+
+@router.patch("/{project_id}/members/{user_id}", response_model=MemberRead)
+def change_member_role(
+    project_id: int, user_id: int, change: MemberRoleUpdate, user: CurrentUser, db: DbSession
+) -> MemberRead:
+    """Project managers only. A project always keeps at least one MANAGER."""
+    service = ProjectService(db, user)
+    member = service.change_member_role(project_id, user_id, change.project_role)
+    return MemberRead.model_validate(member)
 
 
 @router.delete("/{project_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

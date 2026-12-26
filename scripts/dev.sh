@@ -32,5 +32,8 @@ echo "API:     http://localhost:$API_PORT/docs"
 echo "UI:      http://localhost:$UI_PORT"
 echo "Press Ctrl+C to stop both."
 
-WORKMIND_API_URL="http://localhost:$API_PORT" streamlit run ui/app.py \
+# The UI shows times in the same timezone the API uses for due dates.
+UI_TIMEZONE="$(sed -n 's/^TIMEZONE=//p' .env 2>/dev/null | tail -n 1 | tr -d '\r"' || true)"
+
+WORKMIND_TIMEZONE="${TIMEZONE:-$UI_TIMEZONE}" WORKMIND_API_URL="http://localhost:$API_PORT" streamlit run ui/app.py \
   --server.port "$UI_PORT" --server.headless true --browser.gatherUsageStats false

@@ -10,28 +10,33 @@ if str(REPO_ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from ui import session  # noqa: E402
-from ui.navigation import screens_for  # noqa: E402
+from ui import session, style, views  # noqa: E402
+from ui.navigation import by_section, screens_for  # noqa: E402
 
 
 def main() -> None:
-    st.set_page_config(page_title="WorkMind AI", page_icon="🧠", layout="wide")
+    st.set_page_config(page_title="WorkMind AI", page_icon=":material/psychology:", layout="wide")
+    style.apply()
     session.show_flash()
+    session.refresh_user()
     user = session.current_user()
     if user is not None:
         _render_sidebar(user)
-    pages = [
-        st.Page(screen.path, title=screen.title, icon=screen.icon, default=screen.default)
-        for screen in screens_for(user)
-    ]
+    pages = {
+        section: [
+            st.Page(screen.path, title=screen.title, icon=screen.icon, default=screen.default)
+            for screen in screens
+        ]
+        for section, screens in by_section(screens_for(user)).items()
+    }
     st.navigation(pages).run()
 
 
 def _render_sidebar(user: dict) -> None:
     with st.sidebar:
-        st.markdown(f"**{user['full_name']}**  \n{user['email']}")
-        st.caption(user["role"].replace("_", " ").title())
-        if st.button("Sign out", use_container_width=True):
+        st.markdown(f"**{user['full_name']}** {views.role_pill(user['role'])}")
+        st.caption(user["email"])
+        if st.button("Sign out", icon=":material/logout:", use_container_width=True):
             session.sign_out()
             st.rerun()
 

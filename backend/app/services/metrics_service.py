@@ -60,7 +60,9 @@ class MetricsService:
 
     def dashboard(self) -> Dashboard:
         today = clock.today()
-        mine = TaskFilter(assignee_id=self._actor.id, limit=MAX_PAGE_SIZE)
+        mine = TaskFilter(
+            assignee_id=self._actor.id, active_projects_only=True, limit=MAX_PAGE_SIZE
+        )
         projects = ProjectService(self._db, self._actor).list_visible()
         updates = WorkUpdateRepository(self._db).search(
             WorkUpdateFilter(user_id=self._actor.id, limit=RECENT_UPDATES_LIMIT)

@@ -1,5 +1,6 @@
 """Builds the knowledge-base components once per process from settings."""
 
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -32,7 +33,16 @@ def build_embedder(settings: Settings) -> Embedder:
     return SentenceTransformerEmbedder(settings.embedding_model)
 
 
-@lru_cache
+_build_lock = threading.Lock()
+
+
 def get_knowledge_base() -> KnowledgeBase:
+    """The process-wide knowledge base. The lock stops two first callers each loading a model."""
+    with _build_lock:
+        return _shared_knowledge_base()
+
+
+@lru_cache
+def _shared_knowledge_base() -> KnowledgeBase:
     settings = get_settings()
     return build_knowledge_base(settings, build_embedder(settings))

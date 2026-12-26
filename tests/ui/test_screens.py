@@ -50,7 +50,7 @@ def _submit_login(at: AppTest, email: str, password: str) -> None:
 def test_login_screen_offers_sign_in_and_registration() -> None:
     at = screen(LOGIN.path, FakeClient()).run()
     assert not at.exception
-    assert at.title[0].value == "🧠 WorkMind AI"
+    assert at.title[0].value == "WorkMind AI"
     assert [tab.label for tab in at.tabs] == ["Sign in", "Create account"]
 
 
@@ -97,8 +97,15 @@ def test_new_chat_shows_examples_and_loads_nothing() -> None:
 
     assert at.selectbox[0].value == views.NEW_CHAT
     assert at.selectbox[0].options == ["New chat", "Old chat"]
-    assert "What are my overdue tasks?" in at.markdown[0].value
+    assert "What are my overdue tasks?" in [b.label for b in at.button]
     assert fake.called("conversation_messages") == []
+
+
+def test_clicking_an_example_asks_it() -> None:
+    fake = FakeClient()
+    at = screen(ASSISTANT.path, fake, MANAGER).run()
+    at.button[0].click().run()
+    assert fake.called("send_message") == [(42, "What are my overdue tasks?")]
 
 
 def _with_proposal(status: str) -> AppTest:
@@ -132,7 +139,7 @@ def test_pending_proposal_can_be_rejected() -> None:
 def test_resolved_proposal_shows_its_outcome_without_buttons() -> None:
     at = _with_proposal("CONFIRMED")
 
-    assert at.chat_message[0].caption[0].value == "✅ Confirmed"
+    assert at.chat_message[0].caption[0].value == "Confirmed"
     assert not [b for b in at.button if b.key and b.key.startswith("confirm_")]
 
 
@@ -158,7 +165,7 @@ def test_expired_session_signs_the_user_out_and_clears_state() -> None:
 
 
 def test_action_badges() -> None:
-    assert views.action_badge({"status": "PENDING"}) == "⏳ Waiting for your OK"
+    assert views.action_badge({"status": "PENDING"}) == "Waiting for your OK"
     assert views.action_badge({"status": "SOMETHING_NEW"}) == "Something new"
 
 
@@ -180,24 +187,40 @@ def _documents_screen(fake: FakeClient, user: dict[str, Any]) -> AppTest:
 
 def test_manager_sees_uploader_and_document_table() -> None:
     at = _documents_screen(FakeClient(documents=[document()]), MANAGER)
-    assert at.title[0].value == "📄 Documents"
-    assert len(at.get("file_uploader")) == 1
-    assert at.dataframe[0].value["Name"].tolist() == ["handbook.pdf"]
-    assert at.expander[0].label == "Manage a document"
+    assert at.title[0].value == "Documents"
+    assert "**handbook.pdf**" in [m.value for m in at.markdown]
+    assert {"Upload", "Re-index", "Delete"} <= {b.label for b in at.button}
 
 
 def test_employee_can_view_but_not_manage() -> None:
     at = _documents_screen(FakeClient(documents=[document()]), EMPLOYEE)
-    assert len(at.get("file_uploader")) == 0
-    assert len(at.dataframe) == 1
-    assert len(at.expander) == 0
+    assert "**handbook.pdf**" in [m.value for m in at.markdown]
+    assert len(at.button) == 0
 
 
 def test_failed_documents_show_the_reason() -> None:
     failed = document(status="FAILED", error="No text could be extracted")
     at = _documents_screen(FakeClient(documents=[failed]), EMPLOYEE)
-    row = at.dataframe[0].value.iloc[0]
-    assert (row["Status"], row["Problem"]) == ("🔴 Failed", "No text could be extracted")
+    assert ":red-background[Failed]" in [m.value for m in at.markdown]
+    assert "No text could be extracted" in [c.value for c in at.caption]
+
+
+def _upload_script(names: list[str]) -> None:
+    from types import SimpleNamespace
+
+    from ui import document_widgets
+
+    files = [SimpleNamespace(name=name, getvalue=lambda: b"text") for name in names]
+    document_widgets.upload_all(10, files)
+
+
+def test_a_refused_file_does_not_stop_the_others() -> None:
+    fake = FakeClient(refused_files=["empty.txt"])
+    at = AppTest.from_function(_upload_script, kwargs={"names": ["empty.txt", "notes.txt"]})
+    at.session_state[CLIENT_KEY] = fake
+    at.run()
+    assert fake.called("upload_document") == [(10, "notes.txt")]
+    assert at.error[0].value == "empty.txt: The file is empty"
 
 
 def test_processing_documents_show_refresh_notice() -> None:
@@ -207,7 +230,7 @@ def test_processing_documents_show_refresh_notice() -> None:
 
 def test_empty_project_says_so() -> None:
     at = _documents_screen(FakeClient(), EMPLOYEE)
-    assert at.info[0].value == "No documents in this project yet."
+    assert at.info[0].value.startswith("No documents in this project yet.")
 
 
 # --- view helpers -------------------------------------------------------------------------------

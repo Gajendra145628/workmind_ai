@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models.project import Project, ProjectMember, ProjectRole
@@ -40,6 +40,19 @@ class ProjectRepository:
             ProjectMember.project_role == ProjectRole.MANAGER,
         )
         return self._db.scalar(query) or 0
+
+    def demote_manager(self, user_id: int) -> list[int]:
+        """Make the user a plain member wherever they are MANAGER; returns those project ids."""
+        query = (
+            update(ProjectMember)
+            .where(
+                ProjectMember.user_id == user_id,
+                ProjectMember.project_role == ProjectRole.MANAGER,
+            )
+            .values(project_role=ProjectRole.MEMBER)
+            .returning(ProjectMember.project_id)
+        )
+        return sorted(self._db.scalars(query))
 
     def member_project_ids(self, user_id: int) -> list[int]:
         query = select(ProjectMember.project_id).where(ProjectMember.user_id == user_id)

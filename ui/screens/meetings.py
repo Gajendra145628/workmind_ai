@@ -9,11 +9,15 @@ from dataclasses import dataclass
 from typing import Any
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from ui import session, views, widgets
 from ui.api_client import ApiError
 
 Row = dict[str, Any]
+MEETING_KEY = "selected_meeting"
+ADDING_KEY = "adding_meeting"
+ITEM_WIDTHS = [0.9, 4, 2, 1.7]
 
 
 @dataclass(frozen=True)
@@ -25,16 +29,14 @@ class ItemEdit:
     changes: Row
 
 
-def _submit_form(project_id: int, expanded: bool) -> None:
-    with st.expander("Add meeting notes", expanded=expanded):
-        with st.form("new_meeting", clear_on_submit=True):
-            title = st.text_input("Meeting title", placeholder="Sprint planning")
-            notes = st.text_area(
-                "Notes", height=220, placeholder="Paste the notes or transcript here."
-            )
-            submitted = st.form_submit_button("Analyze notes", type="primary")
-        if submitted:
-            _submit(project_id, title.strip(), notes.strip())
+def _submit_form(project_id: int) -> None:
+    """On the page, not in a pop-up: a stray click outside a pop-up would discard long notes."""
+    with st.form(widgets.form_key("new_meeting")):
+        title = st.text_input("Meeting title", placeholder="Sprint planning")
+        notes = st.text_area("Notes", height=260, placeholder="Paste the notes or transcript here.")
+        submitted = st.form_submit_button("Analyze notes", type="primary")
+    if submitted:
+        _submit(project_id, title.strip(), notes.strip())
 
 
 def _submit(project_id: int, title: str, notes: str) -> None:
@@ -43,15 +45,32 @@ def _submit(project_id: int, title: str, notes: str) -> None:
         return
     with st.spinner("Reading the notes…"):
         widgets.run_action(
-            lambda: session.client().submit_meeting(project_id, title, notes),
-            "Notes analyzed. Review the proposed action items below.",
+            lambda: _submit_and_open(project_id, title, notes),
+            "Notes analyzed. Review the proposed action items.",
+            clears="new_meeting",
         )
 
 
+def _submit_and_open(project_id: int, title: str, notes: str) -> None:
+    meeting = session.client().submit_meeting(project_id, title, notes)
+    st.session_state[MEETING_KEY] = meeting["id"]
+    st.session_state[ADDING_KEY] = False
+
+
 def _meeting(meeting: Row, members: list[Row], can_review: bool) -> None:
-    st.subheader(meeting["title"])
-    st.caption(f"Added {views.timestamp(meeting['created_at'])}")
-    st.markdown(meeting["summary"])
+    waiting = len(views.proposed_items(meeting))
+    items_label = f"Action items ({waiting} to review)" if waiting else "Action items"
+    items_tab, summary_tab, notes_tab = st.tabs([items_label, "Summary", "Original notes"])
+    with items_tab:
+        _action_items(meeting, members, can_review)
+    with summary_tab:
+        _summary(meeting)
+    with notes_tab:
+        st.text(meeting["notes"])
+
+
+def _summary(meeting: Row) -> None:
+    st.markdown(views.plain_dollars(meeting["summary"]))
     columns = st.columns(3)
     for column, heading, points in zip(
         columns,
@@ -60,14 +79,11 @@ def _meeting(meeting: Row, members: list[Row], can_review: bool) -> None:
         strict=True,
     ):
         column.markdown(f"**{heading}**")
-        column.markdown("\n".join(f"- {point}" for point in points) or "_None_")
-    _action_items(meeting, members, can_review)
-    with st.expander("Original notes"):
-        st.text(meeting["notes"])
+        bullets = "\n".join(f"- {point}" for point in points)
+        column.markdown(views.plain_dollars(bullets) or "_None_")
 
 
 def _action_items(meeting: Row, members: list[Row], can_review: bool) -> None:
-    st.markdown("#### Action items")
     names = views.names_by_id(members)
     proposed = views.proposed_items(meeting)
     if not meeting["action_items"]:
@@ -87,7 +103,7 @@ def _review_form(meeting: Row, items: list[Row], names: dict[int, str]) -> None:
     with st.form(f"review_{meeting['id']}"):
         st.caption("Edit anything that's wrong, pick the items to keep, then create the tasks.")
         edits = [_item_editor(item, owners) for item in items]
-        create_col, reject_col = st.columns(2)
+        create_col, reject_col, _ = st.columns([2, 1.3, 3])
         if create_col.form_submit_button("Create tasks for selected", type="primary"):
             _review(meeting["id"], edits, CREATE_TASKS)
         if reject_col.form_submit_button("Reject selected"):
@@ -105,9 +121,11 @@ def _review(meeting_id: int, edits: list[ItemEdit], decision: "Decision") -> Non
 def _item_editor(item: Row, owners: dict[int | None, str]) -> ItemEdit:
     key = item["id"]
     with st.container(border=True):
-        selected = st.checkbox("Keep this item", value=True, key=f"keep_{key}")
-        title = st.text_input("Title", item["title"], key=f"title_{key}")
-        owner_col, due_col = st.columns(2)
+        keep_col, title_col, owner_col, due_col = st.columns(
+            ITEM_WIDTHS, vertical_alignment="bottom"
+        )
+        selected = keep_col.checkbox("Keep", value=True, key=f"keep_{key}")
+        title = title_col.text_input("Title", item["title"], key=f"title_{key}")
         owner_ids = list(owners)
         owner = owner_col.selectbox(
             "Owner",
@@ -116,7 +134,12 @@ def _item_editor(item: Row, owners: dict[int | None, str]) -> ItemEdit:
             format_func=owners.__getitem__,
             key=f"owner_{key}",
         )
-        due = due_col.date_input("Due date", views.parse_date(item["due_date"]), key=f"due_{key}")
+        due = due_col.date_input(
+            "Due date",
+            views.parse_date(item["due_date"]),
+            key=f"due_{key}",
+            format=widgets.DATE_FORMAT,
+        )
         _item_hints(item)
     edited = {"title": title.strip(), "owner_id": owner, "due_date": due}
     return ItemEdit(item, selected, _changes(item, edited))
@@ -134,8 +157,11 @@ def _changes(item: Row, edited: Row) -> Row:
 def _item_hints(item: Row) -> None:
     if item["owner_text"] and item["owner_id"] is None:
         st.caption(f"The notes name **{item['owner_text']}**, who isn't a project member.")
+    due = views.parse_date(item["due_date"])
+    if due is not None and due < views.today():
+        st.caption(":orange[This due date has passed. Change it before creating the task.]")
     if item["evidence"]:
-        st.caption(f"From the notes: “{item['evidence']}”")
+        st.caption(views.plain_dollars(f"From the notes: “{item['evidence']}”"))
 
 
 def _confirm(meeting_id: int, edits: list[ItemEdit]) -> None:
@@ -169,26 +195,43 @@ def _can_review(meeting: Row, project: Row, members: list[Row]) -> bool:
     return meeting["created_by"] == user["id"] or widgets.is_project_manager(user, members)
 
 
-def _meetings_page(project: Row) -> None:
-    client = session.client()
-    meetings = views.by_id(client.list_meetings(project["id"]))
-    if not project["archived_at"]:
-        _submit_form(project["id"], expanded=not meetings)
-    if not meetings:
-        st.info("No meetings yet. Paste some notes above to get started.")
-        return
-    meeting_id = st.selectbox(
-        "Meeting", list(meetings), format_func=lambda i: views.meeting_label(meetings[i])
-    )
-    members = client.list_members(project["id"])
-    meeting = meetings[meeting_id]
+def _meetings_page(project: Row, meetings: list[Row], picker_slot: DeltaGenerator) -> None:
+    by_id = views.by_id(meetings)
+    labels = {meeting["id"]: views.meeting_label(meeting) for meeting in meetings}
+    with picker_slot:
+        meeting = by_id[widgets.remembered_select("Meeting", labels, MEETING_KEY)]
+    members = session.client().list_members(project["id"])
     _meeting(meeting, members, _can_review(meeting, project, members))
 
 
-st.title("📝 Meetings")
+def _set_adding(is_adding: bool) -> None:
+    st.session_state[ADDING_KEY] = is_adding
+
+
+def _add_or_back_button(slot: DeltaGenerator, is_adding: bool) -> None:
+    slot.button(
+        "Back to meetings" if is_adding else "Add notes",
+        icon=":material/arrow_back:" if is_adding else ":material/add:",
+        type="secondary" if is_adding else "primary",
+        use_container_width=True,
+        on_click=_set_adding,
+        args=(not is_adding,),
+    )
+
+
+action = widgets.page_header("Meetings", "Turn meeting notes into tasks. You approve each one.")
 try:
-    project = widgets.project_picker(key="meetings_project")
+    project_col, meeting_col = st.columns(2)
+    with project_col:
+        project = widgets.project_picker()
     if project is not None:
-        _meetings_page(project)
+        meetings = session.client().list_meetings(project["id"])
+        is_adding = st.session_state.get(ADDING_KEY, False)
+        if meetings:
+            _add_or_back_button(action, is_adding)
+        if is_adding or not meetings:
+            _submit_form(project["id"])
+        else:
+            _meetings_page(project, meetings, meeting_col)
 except ApiError as error:
     session.show_error(error)

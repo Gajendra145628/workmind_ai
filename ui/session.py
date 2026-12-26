@@ -28,6 +28,18 @@ def current_user() -> dict[str, Any] | None:
     return st.session_state.get(USER_KEY)
 
 
+def refresh_user() -> None:
+    """Reload the signed-in user, so a role change by an admin shows without signing in again."""
+    if current_user() is None:
+        return
+    try:
+        st.session_state[USER_KEY] = client().me()
+    except ApiError as error:
+        if error.is_unauthorized:
+            show_error(error)
+        # Otherwise the API is briefly unreachable: keep the user; the page reports the problem.
+
+
 def sign_in(email: str, password: str) -> None:
     st.session_state[USER_KEY] = client().login(email, password)
 
@@ -55,6 +67,6 @@ def show_error(error: ApiError) -> None:
     """Show an API error; an expired token signs the user out so they can log in again."""
     if error.is_unauthorized and current_user() is not None:
         sign_out()
-        st.warning("Your session expired. Please sign in again.")
+        flash("Your session expired. Please sign in again.")
         st.rerun()
     st.error(error.message)

@@ -13,8 +13,14 @@ import httpx
 API_PREFIX = "/api/v1"
 DEFAULT_TIMEOUT_SECONDS = 30.0
 # Calls that wait for the language model (with retries); an assistant turn may also run tools.
-AI_TIMEOUT_SECONDS = 120.0
+# The API itself retries a slow model for up to about three minutes; wait longer than that, or
+# the user is told it failed while it still completes.
+AI_TIMEOUT_SECONDS = 200.0
 NETWORK_ERROR_MESSAGE = "Can't reach the WorkMind API. Is the backend running?"
+TIMEOUT_MESSAGE = (
+    "WorkMind is taking longer than expected. It may still finish: refresh before trying again."
+)
+VALUE_ERROR_PREFIX = "Value error, "  # Pydantic's prefix on custom messages
 
 Json = dict[str, Any]
 
@@ -53,6 +59,9 @@ class WorkMindClient:
         body = {"email": email, "full_name": full_name, "password": password}
         return self._request("POST", "/auth/register", json=body)
 
+    def me(self) -> Json:
+        return self._request("GET", "/users/me")
+
     def logout(self) -> None:
         self.token = None
 
@@ -81,8 +90,16 @@ class WorkMindClient:
         body = {"user_id": user_id, "project_role": project_role}
         return self._request("POST", f"/projects/{project_id}/members", json=body)
 
+    def change_member_role(self, project_id: int, user_id: int, project_role: str) -> Json:
+        body = {"project_role": project_role}
+        return self._request("PATCH", f"/projects/{project_id}/members/{user_id}", json=body)
+
     def remove_member(self, project_id: int, user_id: int) -> None:
         self._request("DELETE", f"/projects/{project_id}/members/{user_id}")
+
+    def dashboard(self) -> Json:
+        """The signed-in user's open work, projects and recent updates."""
+        return self._request("GET", "/me/dashboard")
 
     # --- tasks ----------------------------------------------------------------------------------
 
@@ -92,6 +109,9 @@ class WorkMindClient:
 
     def my_tasks(self, filters: Json | None = None) -> list[Json]:
         return self._request("GET", "/me/tasks", params=_query(filters))
+
+    def get_task(self, task_id: int) -> Json:
+        return self._request("GET", f"/tasks/{task_id}")
 
     def create_task(self, project_id: int, fields: Json) -> Json:
         return self._request("POST", f"/projects/{project_id}/tasks", json=fields)
@@ -214,6 +234,8 @@ class WorkMindClient:
             response = self._http.request(
                 method, API_PREFIX + path, headers=self._auth_headers(), **kwargs
             )
+        except httpx.TimeoutException as exc:
+            raise ApiError(0, TIMEOUT_MESSAGE) from exc
         except httpx.HTTPError as exc:
             raise ApiError(0, NETWORK_ERROR_MESSAGE) from exc
         if response.is_error:
@@ -259,5 +281,5 @@ def _error_message(response: httpx.Response) -> str:
 
 def _field_error(item: Mapping[str, Any]) -> str:
     field = ".".join(str(part) for part in item.get("loc", [])[1:])
-    message = item.get("msg", "invalid value")
+    message = item.get("msg", "invalid value").removeprefix(VALUE_ERROR_PREFIX)
     return f"{field}: {message}" if field else message

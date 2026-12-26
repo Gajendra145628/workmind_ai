@@ -1,0 +1,16 @@
+[theme]
+base = "light"
+primaryColor = "#4F46E5"
+backgroundColor = "#F6F7FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2437"
+
+[server]
+# The repo lives on the Windows drive, where WSL gets no file-change events: without polling, edited
+# modules stay stale until a restart ("module has no attribute ...").
+fileWatcherType = "poll"
+# Matches MAX_UPLOAD_MB, so oversized files are refused before they are sent.
+maxUploadSize = 20
+
+[client]
+toolbarMode = "minimal"

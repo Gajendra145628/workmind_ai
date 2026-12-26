@@ -7,6 +7,7 @@ shows them and explains why the written summary is missing.
 from typing import Any
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from ui import session, views, widgets
 from ui.api_client import ApiError
@@ -16,57 +17,59 @@ Row = dict[str, Any]
 
 
 def _numbers(metrics: Row) -> None:
-    st.progress(metrics["completion_pct"] / 100, text=f"{metrics['completion_pct']}% complete")
-    columns = st.columns(6)
-    for column, (label, field) in zip(
-        columns,
-        [
-            ("Tasks", "total"),
-            ("To do", "todo"),
-            ("In progress", "in_progress"),
-            ("Blocked", "blocked"),
-            ("Overdue", "overdue"),
-            ("Due soon", "due_soon"),
-        ],
-        strict=True,
-    ):
-        column.metric(label, metrics[field])
+    st.progress(metrics["completion_pct"] / 100, text=f"{metrics['completion_pct']:.0f}% complete")
+    figures = {
+        "Tasks": metrics["total"],
+        "To do": metrics["todo"],
+        "In progress": metrics["in_progress"],
+        "Blocked": metrics["blocked"],
+        "Overdue": metrics["overdue"],
+        "Due soon": metrics["due_soon"],
+    }
+    widgets.figures(figures)
 
 
 def _task_lists(metrics: Row, names: dict[int, str]) -> None:
-    for heading, field in [
-        ("Blocked", "blocked_tasks"),
-        ("Overdue", "overdue_tasks"),
-        ("Due soon", "due_soon_tasks"),
-    ]:
-        tasks = metrics[field]
-        with st.expander(f"{heading} ({len(tasks)})"):
+    lists = {
+        "Blocked": metrics["blocked_tasks"],
+        "Overdue": metrics["overdue_tasks"],
+        "Due soon": metrics["due_soon_tasks"],
+    }
+    tabs = st.tabs([f"{heading} ({len(tasks)})" for heading, tasks in lists.items()])
+    for tab, tasks in zip(tabs, lists.values(), strict=True):
+        with tab:
             if tasks:
-                st.dataframe(views.task_summary_rows(tasks, names), hide_index=True)
+                st.dataframe(
+                    views.task_summary_rows(tasks, names), hide_index=True, use_container_width=True
+                )
             else:
                 st.caption("None.")
 
 
 def _report(project: Row, report: Row) -> None:
-    st.caption(f"Generated {views.timestamp(report['generated_at'])}")
+    generated_col, download_col = st.columns([4, 1], vertical_alignment="center")
+    generated_col.caption(f"Generated {views.timestamp(report['generated_at'])}")
+    download_col.download_button(
+        "Download",
+        views.report_markdown(project["name"], report),
+        icon=":material/download:",
+        file_name=f"{project['name']} report.md",
+        mime="text/markdown",
+        use_container_width=True,
+    )
     _numbers(report["metrics"])
-    st.markdown("#### Summary")
+    st.markdown("### Summary")
     if report["narrative"]:
-        st.markdown(report["narrative"])
+        st.markdown(views.plain_dollars(report["narrative"]))
     else:
         st.warning(f"No written summary this time: {report['narrative_error']}")
     names = views.names_by_id(session.client().list_members(project["id"]))
+    st.markdown("### Tasks to watch")
     _task_lists(report["metrics"], names)
-    st.download_button(
-        "Download as Markdown",
-        views.report_markdown(project["name"], report),
-        file_name=f"{project['name']} report.md",
-        mime="text/markdown",
-    )
 
 
-def _reports_page(project: Row) -> None:
-    if st.button("Generate report", type="primary"):
+def _reports_page(project: Row, action: DeltaGenerator) -> None:
+    if widgets.main_button(action, "Generate report", ":material/auto_awesome:"):
         with st.spinner("Writing the report…"):
             st.session_state[REPORT_KEY] = session.client().project_report(project["id"])
     report = st.session_state.get(REPORT_KEY)
@@ -76,10 +79,10 @@ def _reports_page(project: Row) -> None:
     _report(project, report)
 
 
-st.title("📊 Reports")
+action = widgets.page_header("Reports", "A project's numbers, with a summary written by AI.")
 try:
-    project = widgets.project_picker(key="reports_project", include_archived=True)
+    project = widgets.project_picker(include_archived=True)
     if project is not None:
-        _reports_page(project)
+        _reports_page(project, action)
 except ApiError as error:
     session.show_error(error)

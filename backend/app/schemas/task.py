@@ -5,14 +5,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.task import TaskPriority, TaskStatus
 from app.repositories.task_repository import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from app.schemas.common import PatchModel
+from app.schemas.common import PatchModel, RequestModel
 
 TITLE_MAX_LENGTH = 300
 DESCRIPTION_MAX_LENGTH = 10_000
 NOTE_MAX_LENGTH = 5_000
 
 
-class TaskCreate(BaseModel):
+class TaskCreate(RequestModel):
     title: str = Field(min_length=1, max_length=TITLE_MAX_LENGTH)
     description: str = Field(default="", max_length=DESCRIPTION_MAX_LENGTH)
     assignee_id: int | None = None
@@ -30,13 +30,13 @@ class TaskUpdate(PatchModel):
     due_date: date | None = None
 
 
-class StatusChange(BaseModel):
+class StatusChange(RequestModel):
     status: TaskStatus
     note: str | None = Field(default=None, max_length=NOTE_MAX_LENGTH)
 
     @model_validator(mode="after")
     def _blocked_needs_reason(self) -> Self:
-        if self.status == TaskStatus.BLOCKED and not (self.note and self.note.strip()):
+        if self.status == TaskStatus.BLOCKED and not self.note:
             raise ValueError("a note explaining the blocker is required when status is BLOCKED")
         return self
 
@@ -98,7 +98,7 @@ class StatusHistoryRead(BaseModel):
     changed_at: datetime
 
 
-class WorkUpdateCreate(BaseModel):
+class WorkUpdateCreate(RequestModel):
     content: str = Field(min_length=1, max_length=NOTE_MAX_LENGTH)
     task_id: int | None = None
 

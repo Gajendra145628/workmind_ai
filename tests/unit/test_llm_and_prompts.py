@@ -80,6 +80,16 @@ def test_gemini_gives_up_after_max_retries() -> None:
     assert len(models.calls) == SETTINGS.max_retries
 
 
+def test_a_used_up_daily_limit_is_reported_without_retrying() -> None:
+    error = ApiError(429)
+    error.args = ("quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier",)
+    client, models, sleeps = _gemini(error)
+    with pytest.raises(LLMUnavailableError, match="limit for this model is used up"):
+        client.generate(REQUEST)
+    assert len(models.calls) == 1
+    assert sleeps == []
+
+
 @pytest.mark.parametrize(
     ("error", "message"),
     [

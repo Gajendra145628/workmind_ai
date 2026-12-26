@@ -1,6 +1,6 @@
 from collections.abc import Iterator, Sequence
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.models.document import Document, DocumentChunk, DocumentStatus
@@ -28,6 +28,16 @@ class DocumentRepository:
             Document.project_id == project_id, Document.checksum == checksum
         )
         return self._db.scalars(query).first()
+
+    def fail_processing(self, reason: str) -> int:
+        """Mark every PROCESSING document FAILED; returns how many there were."""
+        query = (
+            update(Document)
+            .where(Document.status == DocumentStatus.PROCESSING)
+            .values(status=DocumentStatus.FAILED, error=reason)
+            .returning(Document.id)
+        )
+        return len(self._db.scalars(query).all())
 
     def chunk_ids(self, document_id: int) -> list[int]:
         query = select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)

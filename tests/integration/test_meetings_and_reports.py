@@ -283,7 +283,7 @@ def test_report_numbers_come_from_the_database(
     assert report["narrative"] == "All good, mostly."
     assert (report["metrics"]["total"], report["metrics"]["blocked"]) == (2, 1)
     prompt = fake_llm.requests[0].prompt
-    assert "total=2" in prompt and "blocked=1" in prompt
+    assert "2 tasks in total" in prompt and "1 blocked" in prompt
     assert f"#{stuck.id} Stuck" in prompt and "Alice: Did a thing" in prompt
 
 

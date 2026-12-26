@@ -1,4 +1,4 @@
-"""Document upload and management for a project.
+"""A project's documents.
 
 Everyone in a project can see its documents; only its managers (and admins) can upload,
 re-index or delete. The backend enforces this too: the UI only hides what would be refused.
@@ -8,32 +8,11 @@ from typing import Any
 
 import streamlit as st
 
-from ui import session, views, widgets
+from ui import document_widgets, session, views, widgets
 from ui.api_client import ApiError
 
-ACCEPTED_TYPES = ["pdf", "docx", "txt", "md"]
 REFRESH_SECONDS = 3
-
-
-def _upload_form(project_id: int) -> None:
-    with st.form("upload", clear_on_submit=True):
-        files = st.file_uploader(
-            "Upload documents (PDF, DOCX, TXT, Markdown)",
-            type=ACCEPTED_TYPES,
-            accept_multiple_files=True,
-        )
-        if st.form_submit_button("Upload", type="primary") and files:
-            for file in files:
-                _upload_one(project_id, file.name, file.getvalue())
-
-
-def _upload_one(project_id: int, filename: str, content: bytes) -> None:
-    try:
-        session.client().upload_document(project_id, filename, content)
-    except ApiError as error:
-        st.error(f"{filename}: {error.message}")
-    else:
-        st.success(f"{filename}: uploaded, now being indexed.")
+ROW_WIDTHS = [5, 1.6, 1]
 
 
 def _document_list(project_id: int, can_manage: bool) -> None:
@@ -57,39 +36,49 @@ def _live_document_list(project_id: int, can_manage: bool) -> None:
 
 def _render_documents(documents: list[dict[str, Any]], can_manage: bool) -> None:
     if not documents:
-        st.info("No documents in this project yet.")
+        hint = " Upload one, and the assistant can answer from it." if can_manage else ""
+        st.info(f"No documents in this project yet.{hint}")
         return
-    st.dataframe(views.document_rows(documents), hide_index=True, use_container_width=True)
+    with widgets.list_card("documents"):
+        widgets.list_heading(["Document", "Status", ""], ROW_WIDTHS)
+        for document in widgets.first_page(documents, "documents"):
+            _document_row(document, can_manage)
+    widgets.show_more_button(documents, "documents")
+
+
+def _document_row(document: dict[str, Any], can_manage: bool) -> None:
+    name, status, menu = widgets.list_row(f"document_{document['id']}", ROW_WIDTHS)
+    name.markdown(f"**{document['filename']}**")
+    name.caption(views.document_facts(document))
+    status.markdown(views.DOCUMENT_STATUS_BADGES.get(document["status"], document["status"]))
     if can_manage:
-        _document_actions(documents)
+        with menu.popover("Manage", use_container_width=True):
+            _document_menu(document)
 
 
-def _document_actions(documents: list[dict[str, Any]]) -> None:
-    with st.expander("Manage a document"):
-        document = st.selectbox(
-            "Document", documents, format_func=lambda doc: doc["filename"], key="manage_doc"
+def _document_menu(document: dict[str, Any]) -> None:
+    document_id = document["id"]
+    if st.button("Re-index", key=f"reindex_{document_id}", use_container_width=True):
+        widgets.run_action(
+            lambda: session.client().reindex_document(document_id), "Re-indexing the document."
         )
-        reindex_col, delete_col = st.columns(2)
-        if reindex_col.button("Re-index", use_container_width=True):
-            widgets.run_action(
-                lambda: session.client().reindex_document(document["id"]), "Re-indexing…"
-            )
-        confirmed = delete_col.checkbox(f"Yes, delete {document['filename']}")
-        if delete_col.button("Delete", disabled=not confirmed, use_container_width=True):
-            widgets.run_action(
-                lambda: session.client().delete_document(document["id"]), "Document deleted."
-            )
+    confirmed = st.checkbox("Yes, delete it", key=f"confirm_delete_{document_id}")
+    if st.button(
+        "Delete", key=f"delete_{document_id}", disabled=not confirmed, use_container_width=True
+    ):
+        widgets.run_action(
+            lambda: session.client().delete_document(document_id), "Document deleted."
+        )
 
 
-st.title("📄 Documents")
+action = widgets.page_header("Documents", "The assistant answers questions from these files.")
 try:
-    user = session.current_user()
-    project = widgets.project_picker(key="documents_project")
+    project = widgets.project_picker()
     if project is not None:
         members = session.client().list_members(project["id"])
-        can_manage = widgets.is_project_manager(user, members)
-        if can_manage and project["archived_at"] is None:
-            _upload_form(project["id"])
+        can_manage = widgets.is_project_manager(session.current_user(), members)
+        if can_manage and widgets.main_button(action, "Upload", ":material/upload:"):
+            document_widgets.upload_documents(project["id"])
         _document_list(project["id"], can_manage)
 except ApiError as error:
     session.show_error(error)

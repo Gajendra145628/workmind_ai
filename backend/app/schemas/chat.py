@@ -4,13 +4,14 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.conversation import ActionKind, ActionStatus, MessageRole
+from app.schemas.common import RequestModel
 from app.schemas.rag import AnswerSource
 
 TITLE_MAX_LENGTH = 200
 MESSAGE_MAX_LENGTH = 4_000
 
 
-class ConversationCreate(BaseModel):
+class ConversationCreate(RequestModel):
     title: str | None = Field(
         default=None,
         max_length=TITLE_MAX_LENGTH,
@@ -27,7 +28,7 @@ class ConversationRead(BaseModel):
     updated_at: datetime
 
 
-class MessageCreate(BaseModel):
+class MessageCreate(RequestModel):
     content: str = Field(min_length=1, max_length=MESSAGE_MAX_LENGTH)
 
 

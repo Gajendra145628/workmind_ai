@@ -37,6 +37,7 @@ def member(user: Json, project_role: str) -> Json:
         "user_id": user["id"],
         "full_name": user["full_name"],
         "email": user["email"],
+        "account_role": user["role"],
         "project_role": project_role,
         "created_at": CREATED,
     }
@@ -175,6 +176,16 @@ REPORT = {
     "narrative_error": None,
     "generated_at": CREATED,
 }
+DASHBOARD = {
+    "as_of": "2026-12-24",
+    "open_task_counts": {"TODO": 2, "IN_PROGRESS": 1, "BLOCKED": 0},
+    "overdue_tasks": [task(title="Fix fuel valve")],
+    "due_soon_tasks": [],
+    "projects": [PROJECT],
+    "recent_work_updates": [
+        {"id": 90, "project_id": PROJECT["id"], "content": "Costs $5 to $9", "created_at": CREATED}
+    ],
+}
 DRAFT = {
     "standup_date": "2026-12-24",
     "draft": "**Yesterday**\n- Tested the valve",
@@ -189,8 +200,15 @@ class FakeClient:
 
     user: Json = field(default_factory=lambda: MANAGER)
     documents: list[Json] = field(default_factory=list)
+    refused_files: list[str] = field(default_factory=list)
     tasks: list[Json] = field(default_factory=lambda: [task()])
     login_error: ApiError | None = None
+    me_error: ApiError | None = None
+    update_error: ApiError | None = None
+    dashboard_data: Json = field(default_factory=lambda: DASHBOARD)
+    accounts: list[Json] = field(
+        default_factory=lambda: [account(ADMIN), account(MANAGER), account(EMPLOYEE, False)]
+    )
     conversations: list[Json] = field(default_factory=list)
     messages: list[Json] = field(default_factory=list)
     reply: Json = field(
@@ -214,6 +232,14 @@ class FakeClient:
         if self.login_error:
             raise self.login_error
         return self.user
+
+    def me(self) -> Json:
+        if self.me_error:
+            raise self.me_error
+        return self.user
+
+    def dashboard(self) -> Json:
+        return self.dashboard_data
 
     def logout(self) -> None:
         self._record("logout")
@@ -239,6 +265,17 @@ class FakeClient:
         self._record("add_member", project_id, user_id, project_role)
         return {}
 
+    def remove_member(self, project_id: int, user_id: int) -> None:
+        self._record("remove_member", project_id, user_id)
+
+    def change_member_role(self, project_id: int, user_id: int, project_role: str) -> Json:
+        self._record("change_member_role", project_id, user_id, project_role)
+        return {}
+
+    def create_task(self, project_id: int, fields: Json) -> Json:
+        self._record("create_task", project_id, fields)
+        return task(**fields)
+
     # tasks
     def list_tasks(self, project_id: int, filters: Json | None = None) -> list[Json]:
         self._record("list_tasks", project_id, filters)
@@ -246,6 +283,13 @@ class FakeClient:
 
     def my_tasks(self, filters: Json | None = None) -> list[Json]:
         return [t for t in self.tasks if t["assignee_id"] == self.user["id"]]
+
+    def get_task(self, task_id: int) -> Json:
+        return next(t for t in self.tasks if t["id"] == task_id)
+
+    def update_task(self, task_id: int, changes: Json) -> Json:
+        self._record("update_task", task_id, changes)
+        return {}
 
     def change_task_status(self, task_id: int, status: str, note: str | None = None) -> Json:
         self._record("change_task_status", task_id, status, note)
@@ -262,17 +306,32 @@ class FakeClient:
         return [entry]
 
     def list_work_updates(self, project_id: int) -> list[Json]:
-        return [{"user_id": EMPLOYEE["id"], "content": "Drafted section 1", "created_at": CREATED}]
+        return [
+            {
+                "id": 91,
+                "user_id": EMPLOYEE["id"],
+                "content": "Drafted section 1",
+                "created_at": CREATED,
+            }
+        ]
 
     # documents
+    def upload_document(self, project_id: int, filename: str, content: bytes) -> Json:
+        if filename in self.refused_files:
+            raise ApiError(415, "The file is empty")
+        self._record("upload_document", project_id, filename)
+        return document(filename=filename)
+
     def list_documents(self, project_id: int) -> list[Json]:
         return self.documents
 
     # users
     def list_users(self) -> list[Json]:
-        return [account(ADMIN), account(MANAGER), account(EMPLOYEE, is_active=False)]
+        return self.accounts
 
     def update_user(self, user_id: int, changes: Json) -> Json:
+        if self.update_error:
+            raise self.update_error
         self._record("update_user", user_id, changes)
         return {}
 
@@ -346,4 +405,21 @@ def screen(path: str, fake: FakeClient, user: Json | None = None) -> AppTest:
     at.session_state[CLIENT_KEY] = fake
     if user is not None:
         at.session_state[USER_KEY] = user
+    return at
+
+
+def _popup_script(module: str, function: str, arguments: tuple) -> None:  # type: ignore[type-arg]
+    import importlib
+
+    getattr(importlib.import_module(module), function)(*arguments)
+
+
+def popup(module: str, function: str, fake: FakeClient, user: Json, *arguments: Any) -> AppTest:
+    """The content of a pop-up, drawn on its own and already run once."""
+    kwargs = {"module": module, "function": function, "arguments": arguments}
+    at = AppTest.from_function(_popup_script, default_timeout=TIMEOUT_SECONDS, kwargs=kwargs)
+    at.session_state[CLIENT_KEY] = fake
+    at.session_state[USER_KEY] = user
+    at.run()
+    assert not at.exception, at.exception
     return at

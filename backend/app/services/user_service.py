@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AuthenticationError, BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password, verify_dummy_password, verify_password
 from app.models.user import Role, User
+from app.repositories.project_repository import ProjectRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import UserAdminUpdate, UserCreate
 from app.services import audit_service
@@ -91,17 +92,26 @@ def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUp
         _ensure_no_self_lockout(changes)
     diff = _apply_admin_changes(target, changes)
     if diff:
+        details = {**diff, **_drop_manager_rights(db, target)}
         audit_service.record(
             db,
             actor_id=actor.id,
             action="user.updated",
             entity_type="user",
             entity_id=target.id,
-            details=diff,
+            details=details,
         )
         db.commit()
         db.refresh(target)
     return target
+
+
+def _drop_manager_rights(db: Session, target: User) -> dict[str, list[int]]:
+    """An employee can't manage projects, so a demotion also ends their project MANAGER roles."""
+    if target.can_manage_projects:
+        return {}
+    project_ids = ProjectRepository(db).demote_manager(target.id)
+    return {"no_longer_manages": project_ids} if project_ids else {}
 
 
 def _ensure_no_self_lockout(changes: UserAdminUpdate) -> None:

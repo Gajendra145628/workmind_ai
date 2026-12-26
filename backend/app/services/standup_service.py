@@ -69,6 +69,7 @@ class StandupService:
     def _facts(self) -> StandupFacts:
         since = clock.now() - STANDUP_LOOKBACK
         mine = self._my_tasks()
+        ongoing = replace(mine, active_projects_only=True)
         updates = WorkUpdateRepository(self._db).search(
             WorkUpdateFilter(user_id=self._actor.id, since=since, project_ids=mine.project_ids)
         )
@@ -76,8 +77,8 @@ class StandupService:
             since=since,
             completed=self._summaries(replace(mine, completed_since=since)),
             work_updates=list(reversed(updates)),
-            in_progress=self._summaries(replace(mine, statuses=[TaskStatus.IN_PROGRESS])),
-            blocked=self._summaries(replace(mine, statuses=[TaskStatus.BLOCKED])),
+            in_progress=self._summaries(replace(ongoing, statuses=[TaskStatus.IN_PROGRESS])),
+            blocked=self._summaries(replace(ongoing, statuses=[TaskStatus.BLOCKED])),
         )
 
     def _my_tasks(self) -> TaskFilter:

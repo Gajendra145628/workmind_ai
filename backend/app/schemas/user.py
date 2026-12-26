@@ -1,23 +1,18 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 from app.core.security import BCRYPT_MAX_BYTES
 from app.models.user import Role
+from app.schemas.common import RequestModel
 
 
-class UserCreate(BaseModel):
+class UserCreate(RequestModel):
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=200)
-    password: str = Field(min_length=8)
-
-    @field_validator("full_name")
-    @classmethod
-    def _strip_name(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("full_name must not be blank")
-        return value
+    # Kept exactly as typed: sign-in compares the untrimmed password.
+    password: Annotated[str, StringConstraints(strip_whitespace=False, min_length=8)]
 
     @field_validator("password")
     @classmethod
@@ -39,13 +34,14 @@ class UserRead(BaseModel):
 
 
 class UserSummary(BaseModel):
-    """Directory entry: enough to pick someone, without account details."""
+    """Directory entry: enough to pick someone and know which project roles they can have."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     email: EmailStr
     full_name: str
+    role: Role
 
 
 class UserAdminUpdate(BaseModel):

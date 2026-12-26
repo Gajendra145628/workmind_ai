@@ -4,7 +4,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.meeting import ActionItemStatus
-from app.schemas.common import PatchModel
+from app.schemas.common import PatchModel, RequestModel
 from app.schemas.task import TITLE_MAX_LENGTH
 
 MEETING_TITLE_MAX_LENGTH = 200
@@ -14,7 +14,7 @@ EVIDENCE_MAX_LENGTH = 1_000
 MAX_SELECTED_ITEMS = 100
 
 
-class MeetingCreate(BaseModel):
+class MeetingCreate(RequestModel):
     title: str = Field(min_length=1, max_length=MEETING_TITLE_MAX_LENGTH)
     notes: str = Field(min_length=1, max_length=MEETING_NOTES_MAX_LENGTH)
 

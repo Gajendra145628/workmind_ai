@@ -3,8 +3,13 @@
 Services never import FastAPI; they raise these, and `register_exception_handlers` maps them.
 """
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, IntegrityError
+
+logger = logging.getLogger(__name__)
 
 
 class AppError(Exception):
@@ -90,5 +95,28 @@ async def _app_error_handler(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+async def _data_error_handler(_: Request, exc: Exception) -> JSONResponse:
+    """The database can't represent a value, e.g. an id beyond the integer range."""
+    logger.warning("value rejected by the database", exc_info=exc)
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "A value in the request is out of range", "code": "invalid_value"},
+    )
+
+
+async def _integrity_error_handler(_: Request, exc: Exception) -> JSONResponse:
+    """Two requests raced past the same check, e.g. a double click on Save."""
+    logger.warning("conflicting write rejected by the database", exc_info=exc)
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "This conflicts with a change made at the same time; please try again",
+            "code": "conflict",
+        },
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _app_error_handler)
+    app.add_exception_handler(DataError, _data_error_handler)
+    app.add_exception_handler(IntegrityError, _integrity_error_handler)

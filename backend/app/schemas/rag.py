@@ -2,10 +2,11 @@ from typing import Self
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import RequestModel
 from app.schemas.document import QUERY_MAX_LENGTH, SearchResult
 
 
-class AskRequest(BaseModel):
+class AskRequest(RequestModel):
     question: str = Field(min_length=1, max_length=QUERY_MAX_LENGTH)
     project_id: int | None = Field(
         default=None, description="Limit to one project; default is every project you can read"

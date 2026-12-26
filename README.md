@@ -41,6 +41,9 @@ cp .env.example .env        # then set JWT_SECRET to a long random value, and GE
 alembic upgrade head
 PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
 
+#    Optional: sample projects, tasks, documents and a meeting (add --remove to delete them)
+PYTHONPATH=backend python -m app.scripts.seed_demo
+
 # 5. Run the API and the UI together (Ctrl+C stops both)
 bash scripts/dev.sh
 #    UI:  http://localhost:8501      API docs (Swagger): http://localhost:8001/docs
@@ -53,9 +56,9 @@ which return a clear "not configured" message.
 
 ### Try it in the browser
 
-1. Sign in as the admin (step 4). Open **Admin** to see every user.
+1. Sign in as the admin (step 4). Open **Users** to see every user.
 2. In another browser (or a private window), **Create account** for a colleague.
-3. As the admin: on **Admin**, make them a *Project manager* (or leave them an employee).
+3. As the admin: on **Users**, make them a *Project manager* (or leave them an employee).
 4. On **Projects**, create a project, then add people under **Members** (as MEMBER or MANAGER).
 5. On **Documents**, upload files.
 6. On **Tasks**, create and assign tasks, move them through statuses (BLOCKED needs a note),
@@ -70,14 +73,15 @@ which return a clear "not configured" message.
 
 | Screen | Everyone (in their projects) | Project managers | Admins |
 |---|---|---|---|
+| Home | Your open, overdue and due-soon tasks, your projects' progress, and recent updates | | |
 | Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | |
 | Stand-up | Draft from your own activity, edit, save (one per day) | | |
-| Projects | Progress, members | Create; edit, archive, add/remove members of projects they manage | All projects |
-| Tasks | View, create for themselves, update their own tasks | Assign, edit, archive | All projects |
+| Projects | Cards with progress; open one for its overview, members and activity | Create; edit, archive, add/remove members and change their project role, in projects they manage | All projects |
+| Tasks | My tasks by urgency, with one-click Start / Mark done, or a project's as a list or board; search; click a task to open it; create for themselves, update their own tasks | Assign, edit, archive | All projects |
 | Meetings | Read; add notes; review the items of meetings they added | Review any meeting's items | All projects |
 | Reports | Generate and download a project report | | All projects |
 | Documents | View | Upload, re-index, delete | All projects |
-| Admin | | | Change roles, deactivate users |
+| Users | | | Change roles, deactivate users |
 
 ## Tests
 
@@ -101,13 +105,14 @@ All routes are under `/api/v1` except health checks.
 | POST | `/auth/login` | anyone | OAuth2 password form (`username` = email), returns a JWT |
 | GET | `/users/me` | authenticated | Current user |
 | GET | `/users` | ADMIN | List users |
-| GET | `/users/directory` | PM, ADMIN | Active users' id, name and email, for adding project members |
-| PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves) |
+| GET | `/users/directory` | PM, ADMIN | Active users' id, name, email and role, for adding project members |
+| PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves; demoting to EMPLOYEE also ends the user's project MANAGER roles) |
 | POST | `/projects` | PM, ADMIN | Create a project; the creator becomes its MANAGER |
 | GET | `/projects` | authenticated | Projects you are a member of (admins: all); `?include_archived=true` |
 | GET / PATCH | `/projects/{id}` | member / manager | View / edit a project |
 | POST | `/projects/{id}/archive` | manager | Archive (project becomes read-only) |
 | GET / POST | `/projects/{id}/members` | member / manager | List / add members |
+| PATCH | `/projects/{id}/members/{user_id}` | manager | Change `project_role` (a project keeps at least one manager) |
 | DELETE | `/projects/{id}/members/{user_id}` | manager | Remove a member (not the last manager, not someone with open tasks) |
 | GET / POST | `/projects/{id}/tasks` | member | List with filters / create a task |
 | GET / POST | `/projects/{id}/work-updates` | member | List / post progress notes |
@@ -252,12 +257,13 @@ backend/app/
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
   api/          dependencies (auth/RBAC) and routers
-  scripts/      ops commands (create_admin, rebuild_index)
+  scripts/      ops commands (create_admin, seed_demo, rebuild_index)
 ui/
   app.py        Streamlit entry point and navigation
   api_client.py the only HTTP boundary to the API (raises ApiError)
-  screens/      login, assistant, stand-up, projects, tasks, meetings, reports, documents, admin
-  views.py      pure formatting helpers; widgets.py shared Streamlit pieces
+  screens/      login, home, assistant, stand-up, projects, tasks, meetings, reports, documents, admin
+  *_widgets.py  pop-ups for tasks, people, projects and documents; task_lists.py the task lists
+  views.py      pure formatting helpers; widgets.py shared layout pieces; style.py the CSS
 scripts/dev.sh  start API + UI together
 migrations/   Alembic migrations
 tests/        unit/ (no external deps), integration/ (real PostgreSQL),

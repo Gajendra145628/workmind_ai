@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import RequestModel
 from app.schemas.metrics import ProjectMetrics
 from app.schemas.task import TaskSummary, WorkUpdateRead
 
@@ -38,7 +39,7 @@ class StandupDraft(BaseModel):
     facts: StandupFacts
 
 
-class StandupCreate(BaseModel):
+class StandupCreate(RequestModel):
     content: str = Field(min_length=1, max_length=STANDUP_MAX_LENGTH)
 
 

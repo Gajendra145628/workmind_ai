@@ -7,6 +7,7 @@ progress note), it shows up as a card under the answer; nothing changes until yo
 from typing import Any
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from ui import session, views, widgets
 from ui.api_client import ApiError
@@ -15,36 +16,29 @@ CONVERSATION_KEY = "assistant_conversation"
 # A widget's state can't be set after it is drawn, so a newly created conversation is queued
 # here and selected at the start of the next run.
 NEXT_CONVERSATION_KEY = "assistant_next_conversation"
-
-
+QUESTION_MAX_LENGTH = 4_000  # the API's limit
 USER_ROLE = "USER"
 EXAMPLES = (
-    "- What are my overdue tasks?\n"
-    "- How is the Apollo project doing?\n"
-    "- What do our documents say about deployment?\n"
-    "- Mark task 12 as in progress"
+    "What are my overdue tasks?",
+    "What should I work on next?",
+    "How are my projects doing?",
+    "What do our documents cover?",
 )
 
 
-def _conversation_picker() -> int:
+def _conversation_picker(slot: DeltaGenerator) -> int:
     """The selected conversation id, or NEW_CHAT. Most recently active conversations first."""
     if NEXT_CONVERSATION_KEY in st.session_state:
         st.session_state[CONVERSATION_KEY] = st.session_state.pop(NEXT_CONVERSATION_KEY)
     conversations = session.client().list_conversations()
     titles = {views.NEW_CHAT: views.NEW_CHAT_LABEL, **{c["id"]: c["title"] for c in conversations}}
-    with st.sidebar:
-        st.divider()
-        return st.selectbox(
-            "Conversation",
-            list(titles),
-            format_func=titles.__getitem__,
-            key=CONVERSATION_KEY,
-        )
+    with slot:
+        return widgets.remembered_select("Conversation", titles, CONVERSATION_KEY)
 
 
 def _render_message(message: dict[str, Any]) -> None:
     with st.chat_message("user" if message["role"] == USER_ROLE else "assistant"):
-        st.markdown(message["content"])
+        st.markdown(views.plain_dollars(message["content"]))
         _render_sources(message["sources"])
         for action in message["actions"]:
             _render_action(action)
@@ -55,9 +49,9 @@ def _render_sources(sources: list[dict[str, Any]]) -> None:
         return
     with st.expander(f"Sources ({len(sources)})"):
         for source in sources:
-            marker = "✅" if source["cited"] else "▫️"
-            st.markdown(f"{marker} **{views.source_label(source)}**")
-            st.caption(source["excerpt"])
+            cited = " :green-background[Used in the answer]" if source["cited"] else ""
+            st.markdown(f"**{views.source_label(source)}**{cited}")
+            st.caption(views.plain_dollars(source["excerpt"]))
 
 
 def _render_action(action: dict[str, Any]) -> None:
@@ -75,6 +69,17 @@ def _render_action(action: dict[str, Any]) -> None:
             widgets.run_action(lambda: client.reject_action(action["id"]), "Change discarded.")
 
 
+def _examples() -> str | None:
+    """The example question that was clicked, if any."""
+    st.markdown("### What would you like to know?")
+    clicked = None
+    columns = st.columns(2)
+    for position, example in enumerate(EXAMPLES):
+        if columns[position % 2].button(example, use_container_width=True):
+            clicked = example
+    return clicked
+
+
 def _send(conversation_id: int, question: str) -> None:
     try:
         if conversation_id == views.NEW_CHAT:
@@ -88,9 +93,13 @@ def _send(conversation_id: int, question: str) -> None:
     st.rerun()
 
 
-st.title("💬 Assistant")
+title_col, chat_col = st.columns([3, 2], vertical_alignment="bottom")
+title_col.title("Assistant")
+title_col.caption(
+    "Answers from your tasks, projects and documents. It asks before changing anything."
+)
 try:
-    selected = _conversation_picker()
+    selected = _conversation_picker(chat_col)
     messages = (
         [] if selected == views.NEW_CHAT else session.client().conversation_messages(selected)
     )
@@ -98,13 +107,11 @@ except ApiError as error:
     session.show_error(error)
     st.stop()
 
-if not messages:
-    st.caption("Ask about your tasks, projects and documents. For example:")
-    st.markdown(EXAMPLES)
+example = None if messages else _examples()
 for message in messages:
     _render_message(message)
 
-if question := st.chat_input("Ask the assistant…"):
+if question := st.chat_input("Ask the assistant…", max_chars=QUESTION_MAX_LENGTH) or example:
     with st.chat_message("user"):
-        st.markdown(question)
+        st.markdown(views.plain_dollars(question))
     _send(selected, question)

@@ -70,8 +70,7 @@ class ProjectService:
         user = self._active_user(data.user_id)
         if self._projects.find_membership(project_id, user.id) is not None:
             raise ConflictError("User is already a member of this project")
-        if data.project_role == ProjectRole.MANAGER and not user.can_manage_projects:
-            raise BusinessRuleError("Only project managers or admins can be project MANAGER")
+        _ensure_can_hold(user, data.project_role)
         member = ProjectMember(
             project_id=project_id, user_id=user.id, project_role=data.project_role
         )
@@ -84,19 +83,39 @@ class ProjectService:
         self._db.commit()
         return member
 
+    def change_member_role(self, project_id: int, user_id: int, role: ProjectRole) -> ProjectMember:
+        self._access.writable_managed_project(project_id)
+        member = self._member(project_id, user_id)
+        if member.project_role == role:
+            return member
+        _ensure_can_hold(member.user, role)
+        self._ensure_not_last_manager(member)
+        details = {"user_id": user_id, "from": member.project_role.value, "to": role.value}
+        member.project_role = role
+        self._audit("project.member_role_changed", project_id, details)
+        self._db.commit()
+        return member
+
     def remove_member(self, project_id: int, user_id: int) -> None:
         self._access.writable_managed_project(project_id)
-        member = self._projects.find_membership(project_id, user_id)
-        if member is None:
-            raise NotFoundError("User is not a member of this project")
+        member = self._member(project_id, user_id)
         self._ensure_removable(member)
         self._db.delete(member)
         self._audit("project.member_removed", project_id, {"user_id": user_id})
         self._db.commit()
 
-    def _ensure_removable(self, member: ProjectMember) -> None:
+    def _member(self, project_id: int, user_id: int) -> ProjectMember:
+        member = self._projects.find_membership(project_id, user_id)
+        if member is None:
+            raise NotFoundError("User is not a member of this project")
+        return member
+
+    def _ensure_not_last_manager(self, member: ProjectMember) -> None:
         if member.is_manager and self._projects.count_managers(member.project_id) <= 1:
             raise BusinessRuleError("Cannot remove the last manager of a project")
+
+    def _ensure_removable(self, member: ProjectMember) -> None:
+        self._ensure_not_last_manager(member)
         open_tasks = TaskRepository(self._db).count_open_assigned(member.project_id, member.user_id)
         if open_tasks:
             raise BusinessRuleError(
@@ -118,6 +137,11 @@ class ProjectService:
             entity_id=project_id,
             details=details,
         )
+
+
+def _ensure_can_hold(user: User, role: ProjectRole) -> None:
+    if role == ProjectRole.MANAGER and not user.can_manage_projects:
+        raise BusinessRuleError("Only project managers or admins can be project MANAGER")
 
 
 def _ensure_valid_dates(project: Project, values: dict) -> None:

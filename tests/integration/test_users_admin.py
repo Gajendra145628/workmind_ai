@@ -157,4 +157,4 @@ def test_directory_lists_active_users_without_account_details(
     by_id = {entry["id"]: entry for entry in entries}
     assert active.id in by_id
     assert gone.id not in by_id
-    assert set(by_id[active.id]) == {"id", "email", "full_name"}
+    assert set(by_id[active.id]) == {"id", "email", "full_name", "role"}

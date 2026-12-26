@@ -77,7 +77,7 @@ def test_turn_is_stored_and_titles_the_conversation(
         f"{API}/chat/conversations/{conversation_id}/messages", headers=headers_for(team.alice)
     ).json()
     assert [(m["role"], m["content"]) for m in messages] == [
-        ("USER", "  Hello   there "),
+        ("USER", "Hello   there"),  # trimmed
         ("ASSISTANT", "This is a fake answer."),
     ]
     listed = client.get(f"{API}/chat/conversations", headers=headers_for(team.alice)).json()

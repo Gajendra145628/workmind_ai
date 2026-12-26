@@ -4,7 +4,8 @@ from typing import ClassVar, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.project import ProjectRole, ProjectStatus
-from app.schemas.common import PatchModel
+from app.models.user import Role
+from app.schemas.common import PatchModel, RequestModel
 
 NAME_MAX_LENGTH = 200
 DESCRIPTION_MAX_LENGTH = 10_000
@@ -15,7 +16,7 @@ def ensure_dates_ordered(start: date | None, target: date | None) -> None:
         raise ValueError("target_date must be on or after start_date")
 
 
-class ProjectCreate(BaseModel):
+class ProjectCreate(RequestModel):
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     description: str = Field(default="", max_length=DESCRIPTION_MAX_LENGTH)
     start_date: date | None = None
@@ -58,12 +59,17 @@ class MemberAdd(BaseModel):
     project_role: ProjectRole = ProjectRole.MEMBER
 
 
+class MemberRoleUpdate(BaseModel):
+    project_role: ProjectRole
+
+
 class MemberRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     user_id: int
     full_name: str
     email: str
+    account_role: Role
     project_role: ProjectRole
     created_at: datetime
 
@@ -77,6 +83,7 @@ class MemberRead(BaseModel):
             "user_id": member.user_id,  # type: ignore[attr-defined]
             "full_name": user.full_name,
             "email": user.email,
+            "account_role": user.role,
             "project_role": member.project_role,  # type: ignore[attr-defined]
             "created_at": member.created_at,  # type: ignore[attr-defined]
         }

@@ -19,6 +19,7 @@ from app.repositories.document_repository import DocumentRepository
 logger = logging.getLogger(__name__)
 ERROR_MAX_LENGTH = 2000
 UNEXPECTED_FAILURE = "Unexpected error while indexing the document; see server logs"
+INTERRUPTED = "Indexing was interrupted by a restart; re-index the document to try again"
 
 
 class IngestionService:
@@ -65,6 +66,16 @@ class IngestionService:
         document.error = reason[:ERROR_MAX_LENGTH]
         document.chunk_count = 0
         self._db.commit()
+
+
+def fail_interrupted_documents(db: Session) -> int:
+    """Release documents a previous process left PROCESSING, so they can be re-indexed.
+
+    Call only at startup: it assumes this is the only API process, so nothing is indexing yet.
+    """
+    count = DocumentRepository(db).fail_processing(INTERRUPTED)
+    db.commit()
+    return count
 
 
 def _to_row(document: Document, chunk: Chunk) -> DocumentChunk:

@@ -4,6 +4,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.document import Document, DocumentChunk, DocumentStatus
+from app.schemas.common import RequestModel
 
 QUERY_MAX_LENGTH = 1000
 DEFAULT_TOP_K = 5
@@ -31,7 +32,7 @@ class IndexRebuildResult(BaseModel):
     chunks_indexed: int
 
 
-class SearchRequest(BaseModel):
+class SearchRequest(RequestModel):
     query: str = Field(min_length=1, max_length=QUERY_MAX_LENGTH)
     project_id: int | None = Field(
         default=None, description="Limit to one project; default is every project you can read"

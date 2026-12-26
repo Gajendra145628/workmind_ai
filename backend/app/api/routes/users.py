@@ -19,7 +19,7 @@ def list_users(_: AdminUser, db: DbSession) -> list[UserRead]:
 
 @router.get("/directory", response_model=list[UserSummary])
 def user_directory(_: ManagerUser, db: DbSession) -> list[UserSummary]:
-    """Active users (name and email only), so managers can add people to their projects."""
+    """Active users (name, email and role), so managers can add people to their projects."""
     return [UserSummary.model_validate(u) for u in user_service.list_active_users(db)]
 
 
