@@ -55,7 +55,7 @@ sudo service postgresql start
 
 ```bash
 cd ~
-git clone -b feat/workmind-mvp https://github.com/Gajendra145628/workmind_ai.git
+git clone https://github.com/Gajendra145628/workmind_ai.git
 cd workmind_ai
 ```
 
