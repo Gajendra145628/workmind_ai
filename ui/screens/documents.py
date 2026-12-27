@@ -12,7 +12,7 @@ from ui import document_widgets, session, views, widgets
 from ui.api_client import ApiError
 
 REFRESH_SECONDS = 3
-ROW_WIDTHS = [5, 1.6, 1]
+ROW_WIDTHS = [4, 1.4, 1.6]
 
 
 def _document_list(project_id: int, can_manage: bool) -> None:

@@ -1,62 +1,184 @@
 # WorkMind AI
 
-Employee Knowledge & Task Intelligence Platform: a FastAPI + PostgreSQL backend with an AI assistant (LangGraph + Gemini), document Q&A (local embeddings + FAISS), and a Streamlit UI.
+WorkMind AI helps a team keep its projects, tasks, meetings and documents in one place, with an AI assistant that answers questions about them.
 
-The build plan and progress tracker are in [ROADMAP.md](ROADMAP.md).
+- **Assistant:** ask about your tasks, projects and documents. Answers show their sources, and nothing changes until you confirm it.
+- **Documents:** upload PDF, Word, text or Markdown files and ask questions about them.
+- **Meetings:** paste your notes, and the AI suggests tasks for you to approve.
+- **Projects and tasks:** members, roles, due dates, a board view and progress.
+- **Reports and stand-ups:** the numbers come from the database, and the AI writes the text.
+
+**Built with:** FastAPI, PostgreSQL, LangGraph, Google Gemini, FAISS and Streamlit.
+
+**On this page:** [Screenshots](#screenshots) · [Setup](#setup) · [Try it](#try-it-in-the-browser) · [Troubleshooting](#troubleshooting) · [Tests](#tests) · [API](#api-so-far) · [Project layout](#project-layout)
+
+## Screenshots
+
+**Home:** what needs your attention today
+
+![Home page with task counts, an overdue task and project progress](docs/images/home.png)
+
+| | |
+|---|---|
+| **Assistant:** says so when the documents don't have the answer<br>![Assistant page answering a question](docs/images/assistant.png) | **Projects:** progress at a glance<br>![Projects page with a card for each project](docs/images/projects.png) |
+| **Tasks:** the most urgent first<br>![Tasks page grouped by urgency](docs/images/tasks.png) | **Meetings:** notes turned into tasks<br>![Meetings page listing action items and the tasks created](docs/images/meetings.png) |
+| **Documents:** the files the assistant reads<br>![Documents page with three files ready](docs/images/documents.png) | **Users:** roles and access, for admins<br>![Users page listing people and their roles](docs/images/users.png) |
 
 ## Status
 
 | Area | State |
 |---|---|
-| Foundation: config, logging, DB, migrations, CI | ✅ Done |
-| Auth: register, login (JWT), roles, admin user management, audit log | ✅ Done |
-| Projects, members, tasks, status history, work updates, metrics, dashboard | ✅ Done |
-| Knowledge base: upload, parsing, chunking, local embeddings, FAISS, semantic search | ✅ Done |
-| RAG answers with Gemini: cited sources, access-scoped, graceful when the AI is down | ✅ Done |
-| Streamlit UI: sign in / register, document upload & management | ✅ Done |
-| Streamlit UI: projects & members, tasks & work updates, admin user management | ✅ Done |
-| LangGraph assistant: tasks, metrics and documents as tools, confirm-before-write, chat history, Assistant page | ✅ Done |
-| Meetings (notes → reviewed action items → tasks), project reports, daily stand-ups | ✅ Done |
-| Typer ops CLI, seed data, end-to-end tests | ⏳ Next |
+| Accounts, roles and audit log | ✅ Done |
+| Projects, members, tasks, progress notes, metrics | ✅ Done |
+| Document upload, semantic search and answers with sources | ✅ Done |
+| AI assistant that asks before changing anything | ✅ Done |
+| Meetings, project reports and daily stand-ups | ✅ Done |
+| Web UI for everything above, and sample data | ✅ Done |
+| Typer ops CLI, end-to-end tests | ⏳ Next |
 
-## Local setup
+The build plan is in [ROADMAP.md](ROADMAP.md).
 
-Everything runs locally; Docker is not required. Requirements: Python 3.11+ and PostgreSQL 14+. On Windows, run the Python side inside WSL. With WSL `networkingMode=mirrored`, WSL's `localhost` reaches a PostgreSQL running on Windows.
+## Setup
+
+Everything runs on your own computer; Docker isn't needed. The steps are written for **Ubuntu 24.04**, either on its own or inside Windows.
+
+**You need:**
+- Python 3.11 or newer and PostgreSQL 14 or newer (step 1 installs both)
+- About 3 GB of free disk space, and an internet connection for the first run
+- A free Gemini API key for the AI features, from [Google AI Studio](https://aistudio.google.com/apikey)
+
+### 0. Windows only: install Ubuntu
+
+In PowerShell, run this, restart if asked, then open **Ubuntu** from the Start menu:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Run every command below in the Ubuntu window.
+
+### 1. Install the tools
 
 ```bash
-# 1. Database (once, as a PostgreSQL superuser). If you don't know the postgres password, run
-#    scripts/db/reset-postgres-password.ps1 from an Administrator PowerShell instead.
-psql -U postgres -h localhost -f scripts/db/setup-local.sql
+sudo apt update
+sudo apt install -y git python3 python3-venv postgresql
+sudo service postgresql start
+```
 
-# 2. Python environment (in WSL, keep the venv on the Linux filesystem for speed)
+### 2. Download the project
+
+```bash
+cd ~
+git clone -b feat/workmind-mvp https://github.com/Gajendra145628/workmind_ai.git
+cd workmind_ai
+```
+
+Run the remaining steps from this `workmind_ai` folder.
+
+### 3. Create the database
+
+```bash
+sudo -u postgres psql < scripts/db/setup-local.sql
+```
+
+This creates a `workmind` database user and two databases: `workmind` for the app and `workmind_test` for the tests. The password is `workmind`, which is only suitable for your own computer.
+
+### 4. Install the Python packages
+
+```bash
 python3 -m venv ~/.venvs/workmind
 source ~/.venvs/workmind/bin/activate
 pip install -r requirements-dev.txt
-
-# 3. Configuration
-cp .env.example .env        # then set JWT_SECRET to a long random value, and GEMINI_API_KEY
-                            # (free key: https://aistudio.google.com/apikey; never commit .env)
-
-# 4. Migrate and create the first admin (self-registration only creates EMPLOYEE accounts)
-alembic upgrade head
-PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
-
-#    Optional: sample projects, tasks, documents and a meeting (add --remove to delete them)
-PYTHONPATH=backend python -m app.scripts.seed_demo
-
-# 5. Run the API and the UI together (Ctrl+C stops both)
-bash scripts/dev.sh
-#    UI:  http://localhost:8501      API docs (Swagger): http://localhost:8001/docs
 ```
 
-To run them separately instead: `uvicorn app.main:app --app-dir backend --reload --port 8001` in one
-terminal and `streamlit run ui/app.py` in another. The UI calls the API at `WORKMIND_API_URL`
-(default `http://localhost:8001`). Without a `GEMINI_API_KEY` everything works except AI answers,
-which return a clear "not configured" message.
+This is a large download and can take several minutes. Your prompt now starts with `(workmind)`. In every new terminal, run the `source` line again before using the commands below.
 
-### Try it in the browser
+### 5. Add your settings
 
-1. Sign in as the admin (step 4). Open **Users** to see every user.
+Create your settings file and give it a random login secret:
+
+```bash
+cp .env.example .env
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')|" .env
+```
+
+Then open it with `nano .env` and change these lines:
+
+| Setting | What to put |
+|---|---|
+| `GEMINI_API_KEY` | Your Gemini key. Without one, the app works but AI answers say they aren't configured. |
+| `TIMEZONE` | Your timezone, such as `Asia/Kolkata`. It decides when a task is overdue. |
+
+Save with `Ctrl+O`, `Enter`, then `Ctrl+X`. **Never commit or share `.env`**: it holds your key.
+
+### 6. Create the tables and the first admin
+
+```bash
+alembic upgrade head
+PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
+```
+
+Use your own email and name. It asks for a password of at least 8 characters; nothing appears while you type. Accounts created on the sign-in page always start as employees, so this is how you get the first admin.
+
+**Optional: add sample data** to have something to look at. This adds three projects with tasks, documents and a meeting, and prints the sample accounts and their password:
+
+```bash
+PYTHONPATH=backend python -m app.scripts.seed_demo
+```
+
+The first run also downloads the search model (about 90 MB). To delete the sample data later, run the same command with `--remove` at the end.
+
+### 7. Start the app
+
+```bash
+bash scripts/dev.sh
+```
+
+Open **http://localhost:8501** and sign in with the admin account from step 6. The API documentation is at http://localhost:8001/docs.
+
+Press `Ctrl+C` to stop the app.
+
+### Starting it again later
+
+```bash
+sudo service postgresql start
+cd ~/workmind_ai
+bash scripts/dev.sh
+```
+
+### Updating to a newer version
+
+```bash
+git pull
+source ~/.venvs/workmind/bin/activate
+pip install -r requirements-dev.txt
+bash scripts/dev.sh        # also applies any database changes
+```
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `Port 8001 is already in use` | WorkMind may still be running. Press `Ctrl+C` in its terminal. If you paused it with `Ctrl+Z`, type `fg` first. To use other ports: `API_PORT=8002 UI_PORT=8502 bash scripts/dev.sh` |
+| `connection refused` on port 5432 | PostgreSQL isn't running: `sudo service postgresql start` |
+| `password authentication failed for user "workmind"` | Repeat step 3, and check that `DATABASE_URL` in `.env` has the same password |
+| `jwt_secret` … `Field required` | `.env` is missing, or you aren't in the `workmind_ai` folder. See step 5 |
+| `No module named ...` or `alembic: command not found` | Run `source ~/.venvs/workmind/bin/activate`. If that doesn't help, repeat step 4 |
+| "Today's free Gemini limit … is used up" | Google limits free use per model per day. Wait until tomorrow, or set `GEMINI_MODEL=gemini-3.5-flash-lite` in `.env` and restart |
+| The first upload or search is slow | The search model is being downloaded. This happens only once |
+| A document shows **Failed** | The file has no readable text, for example a scanned PDF. Upload a version with real text |
+
+<details>
+<summary>Other ways to run it</summary>
+
+- **API and UI in separate terminals:** `uvicorn app.main:app --app-dir backend --reload --port 8001` in one, `streamlit run ui/app.py` in the other. The UI finds the API through `WORKMIND_API_URL` (default `http://localhost:8001`).
+- **PostgreSQL installed on Windows instead of Ubuntu:** run `psql -U postgres -h localhost -f scripts/db/setup-local.sql` in PowerShell for step 3. WSL reaches it on `localhost` when `networkingMode=mirrored` is set in `.wslconfig`. If you've forgotten the `postgres` password, `scripts/db/reset-postgres-password.ps1` resets it (PostgreSQL 18, Administrator PowerShell).
+
+</details>
+
+## Try it in the browser
+
+1. Sign in as the admin (step 6 of the setup). Open **Users** to see every user.
 2. In another browser (or a private window), **Create account** for a colleague.
 3. As the admin: on **Users**, make them a *Project manager* (or leave them an employee).
 4. On **Projects**, create a project, then add people under **Members** (as MEMBER or MANAGER).

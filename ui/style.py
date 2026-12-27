@@ -64,7 +64,11 @@ a[href^="mailto:"] { color: inherit !important; text-decoration: none; pointer-e
 [class*="st-key-list_"] > div:first-child [class*="st-key-row_"] { border-top: 0; margin-top: 0; }
 [class*="st-key-row_"]:hover { background: #F8F9FD; }
 [class*="st-key-row_"] [data-testid="stColumn"] .stVerticalBlock { gap: 0.1rem; }
-[class*="st-key-row_"] .stButton button { min-height: 2rem; padding: 0.1rem 0.6rem; }
+[class*="st-key-row_"] :is(.stButton, [data-testid="stPopover"]) button {
+    min-height: 2rem; padding: 0.1rem 0.6rem;
+}
+/* A narrow column may wrap a button's label between words, never inside one ("Manag-e") */
+[class*="st-key-row_"] button p { overflow-wrap: normal; word-break: normal; }
 
 /* Tight text: Streamlit's negative container margin only makes sense with its paragraph margin */
 :is([class*="st-key-row_"], [class*="st-key-card_"], [class*="st-key-feed_"]) p {
