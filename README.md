@@ -10,7 +10,7 @@ WorkMind AI helps a team keep its projects, tasks, meetings and documents in one
 
 **Built with:** FastAPI, PostgreSQL, LangGraph, Google Gemini, FAISS and Streamlit.
 
-**On this page:** [Screenshots](#screenshots) · [Setup](#setup) · [Try it](#try-it-in-the-browser) · [Troubleshooting](#troubleshooting) · [Tests](#tests) · [API](#api-so-far) · [Project layout](#project-layout)
+**On this page:** [Screenshots](#screenshots) · [Setup](#setup) · [Try it](#try-it-in-the-browser) · [Admin commands](#admin-commands) · [API](#api-so-far) · [Project layout](#project-layout)
 
 ## Screenshots
 
@@ -23,20 +23,6 @@ WorkMind AI helps a team keep its projects, tasks, meetings and documents in one
 | **Assistant:** says so when the documents don't have the answer<br>![Assistant page answering a question](docs/images/assistant.png) | **Projects:** progress at a glance<br>![Projects page with a card for each project](docs/images/projects.png) |
 | **Tasks:** the most urgent first<br>![Tasks page grouped by urgency](docs/images/tasks.png) | **Meetings:** notes turned into tasks<br>![Meetings page listing action items and the tasks created](docs/images/meetings.png) |
 | **Documents:** the files the assistant reads<br>![Documents page with three files ready](docs/images/documents.png) | **Users:** roles and access, for admins<br>![Users page listing people and their roles](docs/images/users.png) |
-
-## Status
-
-| Area | State |
-|---|---|
-| Accounts, roles and audit log | ✅ Done |
-| Projects, members, tasks, progress notes, metrics | ✅ Done |
-| Document upload, semantic search and answers with sources | ✅ Done |
-| AI assistant that asks before changing anything | ✅ Done |
-| Meetings, project reports and daily stand-ups | ✅ Done |
-| Web UI for everything above, and sample data | ✅ Done |
-| Typer ops CLI, end-to-end tests | ⏳ Next |
-
-The build plan is in [ROADMAP.md](ROADMAP.md).
 
 ## Setup
 
@@ -115,18 +101,18 @@ Save with `Ctrl+O`, `Enter`, then `Ctrl+X`. **Never commit or share `.env`**: it
 
 ```bash
 alembic upgrade head
-PYTHONPATH=backend python -m app.scripts.create_admin --email admin@example.com --name "Admin"
+bash scripts/workmind.sh create-admin
 ```
 
-Use your own email and name. It asks for a password of at least 8 characters; nothing appears while you type. Accounts created on the sign-in page always start as employees, so this is how you get the first admin.
+It asks for your email, name and a password of at least 8 characters. Nothing appears while you type the password. Accounts created on the sign-in page always start as employees, so this is how you get the first admin.
 
 **Optional: add sample data** to have something to look at. This adds three projects with tasks, documents and a meeting, and prints the sample accounts and their password:
 
 ```bash
-PYTHONPATH=backend python -m app.scripts.seed_demo
+bash scripts/workmind.sh seed
 ```
 
-The first run also downloads the search model (about 90 MB). To delete the sample data later, run the same command with `--remove` at the end.
+The first run also downloads the search model (about 90 MB). To delete the sample data later, run `bash scripts/workmind.sh unseed`.
 
 ### 7. Start the app
 
@@ -155,18 +141,17 @@ pip install -r requirements-dev.txt
 bash scripts/dev.sh        # also applies any database changes
 ```
 
-## Troubleshooting
+## Admin commands
 
-| Problem | What to do |
+Run these from the `workmind_ai` folder as `bash scripts/workmind.sh <command>`. Add `--help` to see a command's options.
+
+| Command | What it does |
 |---|---|
-| `Port 8001 is already in use` | WorkMind may still be running. Press `Ctrl+C` in its terminal. If you paused it with `Ctrl+Z`, type `fg` first. To use other ports: `API_PORT=8002 UI_PORT=8502 bash scripts/dev.sh` |
-| `connection refused` on port 5432 | PostgreSQL isn't running: `sudo service postgresql start` |
-| `password authentication failed for user "workmind"` | Repeat step 3, and check that `DATABASE_URL` in `.env` has the same password |
-| `jwt_secret` … `Field required` | `.env` is missing, or you aren't in the `workmind_ai` folder. See step 5 |
-| `No module named ...` or `alembic: command not found` | Run `source ~/.venvs/workmind/bin/activate`. If that doesn't help, repeat step 4 |
-| "Today's free Gemini limit … is used up" | Google limits free use per model per day. Wait until tomorrow, or set `GEMINI_MODEL=gemini-3.5-flash-lite` in `.env` and restart |
-| The first upload or search is slow | The search model is being downloaded. This happens only once |
-| A document shows **Failed** | The file has no readable text, for example a scanned PDF. Upload a version with real text |
+| `create-admin` | Creates an admin account. It asks for the email, name and password. |
+| `seed` | Adds the sample projects, tasks, documents and meeting |
+| `unseed` | Deletes the sample projects, everything in them, and the sample accounts. It asks first. |
+| `reindex` | Rebuilds the document search from the database, for example after restoring a backup. For one project, add `--project-id 3`. Restart the app afterwards. |
+
 
 <details>
 <summary>Other ways to run it</summary>
@@ -205,16 +190,6 @@ bash scripts/dev.sh        # also applies any database changes
 | Documents | View | Upload, re-index, delete | All projects |
 | Users | | | Change roles, deactivate users |
 
-## Tests
-
-```bash
-python -m pytest                    # unit + integration
-python -m pytest tests/unit         # no database needed
-python -m pytest --cov              # with coverage
-ruff check . && ruff format --check .
-```
-
-Integration tests use `TEST_DATABASE_URL` (default `postgresql+psycopg://workmind:workmind@localhost:5432/workmind_test`). **That database is dropped and re-created on every run.** If it is unreachable, integration tests are skipped locally. CI sets `REQUIRE_DB=1`, which makes them fail instead.
 
 ## API (so far)
 
@@ -293,7 +268,7 @@ upload → validate (type, size, real file signature, duplicate check) → store
 ```
 
 - **PostgreSQL is the source of truth.** Chunk text, page and section live in `document_chunks`; the FAISS vector id *is* the chunk id. Any index can be rebuilt from the database:
-  `PYTHONPATH=backend python -m app.scripts.rebuild_index [--project-id N]`
+  `bash scripts/workmind.sh reindex [--project-id N]`
 - **Access scoping:** search only opens the indexes of projects you can read, and every hit is re-checked against those projects when resolved from the database.
 - **Failures are visible:** a document that can't be parsed ends `FAILED` with a reason; an unexpected error leaves no partial chunks or vectors.
 - The first real search or upload downloads the embedding model (~90 MB) to the Hugging Face cache. Tests use an offline hashing embedder; `RUN_LIVE_TESTS=1 python -m pytest -m live` runs the real model.
@@ -379,17 +354,19 @@ backend/app/
   repositories/ all SQL queries
   services/     business rules and permissions (no FastAPI imports; raises domain errors)
   api/          dependencies (auth/RBAC) and routers
-  scripts/      ops commands (create_admin, seed_demo, rebuild_index)
+  cli.py        admin commands (create-admin, seed, unseed, reindex)
+  scripts/      the sample data
 ui/
   app.py        Streamlit entry point and navigation
   api_client.py the only HTTP boundary to the API (raises ApiError)
   screens/      login, home, assistant, stand-up, projects, tasks, meetings, reports, documents, admin
   *_widgets.py  pop-ups for tasks, people, projects and documents; task_lists.py the task lists
   views.py      pure formatting helpers; widgets.py shared layout pieces; style.py the CSS
-scripts/dev.sh  start API + UI together
+scripts/        dev.sh starts API + UI together; workmind.sh runs the admin commands
 migrations/   Alembic migrations
 tests/        unit/ (no external deps), integration/ (real PostgreSQL),
-              ui/ (API client contract + Streamlit AppTest)
+              ui/ (API client contract + Streamlit AppTest),
+              e2e/ (whole flows against a running API)
 ```
 
 ## Conventions

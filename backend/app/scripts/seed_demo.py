@@ -1,18 +1,11 @@
 """Add sample projects, tasks, documents and a meeting to try the app with, or remove them.
 
-Needs an admin account (see `create_admin`). An existing project manager and employee play the
+Needs an admin account (`create-admin`). An existing project manager and employee play the
 lead and the developer; the other people get new accounts. Existing projects are not changed.
 
-Usage (from the repo root):
-    PYTHONPATH=backend python -m app.scripts.seed_demo
-    PYTHONPATH=backend python -m app.scripts.seed_demo --remove
-New accounts use WORKMIND_DEMO_PASSWORD, or a random password that is printed once.
+Run it with the `seed` and `unseed` commands of `app.cli`.
 """
 
-import argparse
-import os
-import secrets
-import sys
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
@@ -20,9 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.ai.llm import FakeLLM
 from app.core import clock
-from app.core.errors import AppError, ConflictError, NotFoundError
-from app.db.session import get_sessionmaker
-from app.kb.runtime import KnowledgeBase, get_knowledge_base
+from app.core.errors import ConflictError, NotFoundError
+from app.kb.runtime import KnowledgeBase
 from app.models.project import Project, ProjectRole
 from app.models.task import Task, TaskStatus
 from app.models.user import Role, User
@@ -71,7 +63,7 @@ HISTORY_DAYS_AGO = (14, 5, 1)  # created, started, finished or blocked
 def find_admin(db: Session) -> User:
     admin = _first_with_role(db, Role.ADMIN)
     if admin is None:
-        raise NotFoundError("Create an admin account first (app.scripts.create_admin)")
+        raise NotFoundError("Create an admin account first, with create-admin")
     return admin
 
 
@@ -104,7 +96,7 @@ def _demo_account(db: Session, part: Part, password: str) -> User:
 
 def seed(db: Session, kb: KnowledgeBase, password: str) -> Cast:
     if sample_projects(db):
-        raise ConflictError("The sample data is already there; run with --remove first")
+        raise ConflictError("The sample data is already there; delete it with unseed first")
     cast = choose_cast(db, password)
     for plan in PROJECTS:
         ProjectSeeder(db, kb, cast).add(plan)
@@ -246,34 +238,3 @@ def remove(db: Session, kb: KnowledgeBase) -> int:
         db.delete(user)
     db.commit()
     return len(projects)
-
-
-# --- command line -------------------------------------------------------------------------------
-
-
-def _print_cast(cast: Cast, password: str) -> None:
-    print(f"Added {len(PROJECTS)} sample projects. People in them:")
-    for part, user in cast.items():
-        login = f"password: {password}" if user.email in DEMO_EMAILS else "existing account"
-        print(f"  {part.value:<10} {user.full_name:<12} {user.email}  ({login})")
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--remove", action="store_true", help="Delete the sample data again")
-    args = parser.parse_args()
-    with get_sessionmaker()() as db:
-        try:
-            if args.remove:
-                print(f"Removed {remove(db, get_knowledge_base())} sample projects.")
-            else:
-                password = os.environ.get("WORKMIND_DEMO_PASSWORD") or secrets.token_urlsafe(9)
-                _print_cast(seed(db, get_knowledge_base(), password), password)
-        except AppError as exc:
-            print(f"error: {exc.message}", file=sys.stderr)
-            return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
