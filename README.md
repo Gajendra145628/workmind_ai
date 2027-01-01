@@ -183,7 +183,7 @@ Run these from the `workmind_ai` folder as `bash scripts/workmind.sh <command>`.
 | Home | Your open, overdue and due-soon tasks, your projects' progress, and recent updates | | |
 | Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | |
 | Stand-up | Draft from your own activity, edit, save (one per day) | | |
-| Projects | Cards with progress; open one for its overview, members and activity | Create; edit, archive, add/remove members and change their project role, in projects they manage | All projects |
+| Projects | Cards with progress; open one for its overview, members and activity | Create; edit, archive, restore, add/remove members and change their project role, in projects they manage | All projects |
 | Tasks | My tasks by urgency, with one-click Start / Mark done, or a project's as a list or board; search; click a task to open it; create for themselves, update their own tasks | Assign, edit, archive | All projects |
 | Meetings | Read; add notes; review the items of meetings they added | Review any meeting's items | All projects |
 | Reports | Generate and download a project report | | All projects |
@@ -208,6 +208,7 @@ All routes are under `/api/v1` except health checks.
 | GET | `/projects` | authenticated | Projects you are a member of (admins: all); `?include_archived=true` |
 | GET / PATCH | `/projects/{id}` | member / manager | View / edit a project |
 | POST | `/projects/{id}/archive` | manager | Archive (project becomes read-only) |
+| POST | `/projects/{id}/restore` | manager | Restore an archived project |
 | GET / POST | `/projects/{id}/members` | member / manager | List / add members |
 | PATCH | `/projects/{id}/members/{user_id}` | manager | Change `project_role` (a project keeps at least one manager) |
 | DELETE | `/projects/{id}/members/{user_id}` | manager | Remove a member (not the last manager, not someone with open tasks) |

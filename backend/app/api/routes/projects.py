@@ -65,6 +65,11 @@ def archive_project(project_id: int, user: CurrentUser, db: DbSession) -> Projec
     return ProjectRead.model_validate(ProjectService(db, user).archive(project_id))
 
 
+@router.post("/{project_id}/restore", response_model=ProjectRead)
+def restore_project(project_id: int, user: CurrentUser, db: DbSession) -> ProjectRead:
+    return ProjectRead.model_validate(ProjectService(db, user).restore(project_id))
+
+
 # --- members ------------------------------------------------------------------------------------
 
 

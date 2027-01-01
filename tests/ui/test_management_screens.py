@@ -94,6 +94,29 @@ def test_a_project_that_is_no_longer_visible_falls_back_to_the_cards() -> None:
     assert at.title[0].value == "Projects"
 
 
+def _archived_project_client() -> FakeClient:
+    fake = FakeClient()
+    archived = {**PROJECT, "archived_at": "2026-12-20T10:00:00Z"}
+    fake.list_projects = lambda include_archived=False: [archived]  # type: ignore[method-assign]
+    return fake
+
+
+def test_a_manager_can_restore_an_archived_project() -> None:
+    fake = _archived_project_client()
+    at = _open_project(fake, MANAGER)
+    assert "Settings" not in _labels(at.tabs)
+    assert "View tasks" not in _labels(at.button)
+
+    _widget(at.button, "Restore").click().run()
+
+    assert fake.called("restore_project") == [(PROJECT["id"],)]
+
+
+def test_employees_are_not_offered_restore() -> None:
+    at = _open_project(_archived_project_client(), EMPLOYEE)
+    assert "Restore" not in _labels(at.button)
+
+
 def test_create_project_sends_the_form_fields() -> None:
     fake = FakeClient()
     at = popup("ui.project_widgets", "new_project_form", fake, MANAGER)

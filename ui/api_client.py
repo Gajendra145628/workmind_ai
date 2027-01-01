@@ -80,6 +80,9 @@ class WorkMindClient:
     def archive_project(self, project_id: int) -> Json:
         return self._request("POST", f"/projects/{project_id}/archive")
 
+    def restore_project(self, project_id: int) -> Json:
+        return self._request("POST", f"/projects/{project_id}/restore")
+
     def project_metrics(self, project_id: int) -> Json:
         return self._request("GET", f"/projects/{project_id}/metrics")
 

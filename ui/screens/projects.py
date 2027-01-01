@@ -1,7 +1,8 @@
 """Projects: a card per project; opening one shows its overview, members, activity and settings.
 
 Project managers and admins can create projects (the creator becomes the project's MANAGER).
-Within a project, its managers (and every admin) edit details, archive it and manage members.
+Within a project, its managers (and every admin) edit details, archive or restore it
+and manage members.
 """
 
 from typing import Any
@@ -67,21 +68,26 @@ def _close_project() -> None:
 
 def _project_page(project: Row, user: Row) -> None:
     st.button("← All projects", type="tertiary", on_click=_close_project)
+    members = session.client().list_members(project["id"])
+    is_manager = widgets.is_project_manager(user, members)
     action = widgets.page_header(project["name"])
-    if not project["archived_at"] and widgets.main_button(
-        action, "View tasks", ":material/task_alt:"
-    ):
-        st.session_state[task_widgets.SCOPE_KEY] = task_widgets.PROJECT_TASKS
-        widgets.go_to(TASKS)
+    if not project["archived_at"]:
+        _view_tasks_button(action)
+    elif is_manager and widgets.main_button(action, "Restore", ":material/unarchive:"):
+        project_widgets.restore(project)
     st.caption(f"{views.project_status_pill(project['status'])} {views.project_dates(project)}")
     if project["archived_at"]:
         st.warning("This project is archived and read-only.")
-    _project_tabs(project, user)
+    _project_tabs(project, members, can_edit=is_manager and not project["archived_at"])
 
 
-def _project_tabs(project: Row, user: Row) -> None:
-    members = session.client().list_members(project["id"])
-    can_edit = widgets.is_project_manager(user, members) and not project["archived_at"]
+def _view_tasks_button(slot: DeltaGenerator) -> None:
+    if widgets.main_button(slot, "View tasks", ":material/task_alt:"):
+        st.session_state[task_widgets.SCOPE_KEY] = task_widgets.PROJECT_TASKS
+        widgets.go_to(TASKS)
+
+
+def _project_tabs(project: Row, members: list[Row], *, can_edit: bool) -> None:
     names = ["Overview", f"Members ({len(members)})", "Activity"]
     tabs = st.tabs([*names, "Settings"] if can_edit else names)
     with tabs[0]:

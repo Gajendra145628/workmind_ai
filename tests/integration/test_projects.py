@@ -114,6 +114,39 @@ def test_archived_project_is_read_only_and_hidden_by_default(
     assert [p["id"] for p in archived] == [team.project.id]
 
 
+def test_a_restored_project_is_listed_and_editable_again(
+    client: TestClient, db: Session, team: Team, headers_for: Headers
+) -> None:
+    headers = headers_for(team.manager)
+    base = f"{API}/projects/{team.project.id}"
+    assert client.post(f"{base}/restore", headers=headers).status_code == 409  # not archived
+    client.post(f"{base}/archive", headers=headers)
+
+    resp = client.post(f"{base}/restore", headers=headers)
+
+    assert resp.status_code == 200 and resp.json()["archived_at"] is None
+    assert [p["id"] for p in client.get(f"{API}/projects", headers=headers).json()] == [
+        team.project.id
+    ]
+    assert client.patch(base, json={"name": "Apollo 2"}, headers=headers).status_code == 200
+    audit = db.scalar(select(AuditLog).where(AuditLog.action == "project.restored"))
+    assert audit is not None and audit.actor_id == team.manager.id
+
+
+def test_only_project_managers_and_admins_restore(
+    client: TestClient, team: Team, headers_for: Headers
+) -> None:
+    base = f"{API}/projects/{team.project.id}"
+    client.post(f"{base}/archive", headers=headers_for(team.manager))
+
+    def restore_as(user: User) -> int:
+        return client.post(f"{base}/restore", headers=headers_for(user)).status_code
+
+    assert restore_as(team.alice) == 403
+    assert restore_as(team.outsider) == 404
+    assert restore_as(team.admin) == 200
+
+
 # --- members ------------------------------------------------------------------------------------
 
 

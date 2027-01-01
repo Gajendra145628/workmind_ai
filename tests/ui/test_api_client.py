@@ -174,6 +174,8 @@ def test_project_lifecycle(client: TestClient, team: Team) -> None:
     assert ui.archive_project(project["id"])["archived_at"] is not None
     assert project["id"] not in {p["id"] for p in ui.list_projects()}
     assert project["id"] in {p["id"] for p in ui.list_projects(include_archived=True)}
+    assert ui.restore_project(project["id"])["archived_at"] is None
+    assert project["id"] in {p["id"] for p in ui.list_projects()}
 
 
 def test_task_lifecycle_and_filters(client: TestClient, team: Team) -> None:

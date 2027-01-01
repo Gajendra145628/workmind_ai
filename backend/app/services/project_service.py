@@ -61,6 +61,16 @@ class ProjectService:
         self._db.commit()
         return project
 
+    def restore(self, project_id: int) -> Project:
+        """Make an archived project editable again. Tasks archived on their own stay archived."""
+        project = self._access.managed_project(project_id)
+        if not project.is_archived:
+            raise ConflictError(f"Project {project_id} is not archived")
+        project.archived_at = None
+        self._audit("project.restored", project.id, {})
+        self._db.commit()
+        return project
+
     def list_members(self, project_id: int) -> list[ProjectMember]:
         self._access.viewable_project(project_id)
         return self._projects.list_members(project_id)

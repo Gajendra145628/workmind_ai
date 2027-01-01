@@ -76,9 +76,13 @@ def _save_project(project: Project, edited: dict[str, Any]) -> None:
     )
 
 
+def restore(project: Project) -> None:
+    widgets.run_action(lambda: session.client().restore_project(project["id"]), "Project restored.")
+
+
 def _archive_control(project: Project) -> None:
     with st.expander("Archive this project"):
-        st.caption("It becomes read-only and is hidden from lists by default.")
+        st.caption("It becomes read-only and is hidden from lists. You can restore it later.")
         confirmed = st.checkbox(
             f"Yes, archive {project['name']}", key=f"confirm_archive_{project['id']}"
         )

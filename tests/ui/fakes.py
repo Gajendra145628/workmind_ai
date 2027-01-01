@@ -265,6 +265,10 @@ class FakeClient:
         self._record("add_member", project_id, user_id, project_role)
         return {}
 
+    def restore_project(self, project_id: int) -> Json:
+        self._record("restore_project", project_id)
+        return PROJECT
+
     def remove_member(self, project_id: int, user_id: int) -> None:
         self._record("remove_member", project_id, user_id)
 
