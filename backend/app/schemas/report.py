@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import RequestModel
 from app.schemas.metrics import ProjectMetrics
-from app.schemas.task import TaskSummary, WorkUpdateRead
+from app.schemas.task import TaskSummary
 
 STANDUP_MAX_LENGTH = 5_000
 
@@ -20,14 +20,29 @@ class ProjectReport(BaseModel):
     generated_at: datetime
 
 
+class StandupTask(TaskSummary):
+    project: str
+    status_note: str | None = Field(
+        default=None, description="Note of the last status change, such as why it is blocked"
+    )
+
+
+class StandupNote(BaseModel):
+    content: str
+    project: str
+    task_title: str | None
+
+
 class StandupFacts(BaseModel):
     """What the draft is based on: the user's own activity, read from the database."""
 
-    since: datetime
-    completed: list[TaskSummary]
-    work_updates: list[WorkUpdateRead]
-    in_progress: list[TaskSummary]
-    blocked: list[TaskSummary]
+    since: datetime = Field(description="Start of the last working day")
+    today: date
+    completed: list[StandupTask]
+    work_updates: list[StandupNote]
+    in_progress: list[StandupTask]
+    blocked: list[StandupTask]
+    up_next: list[StandupTask] = Field(description="The next few tasks that are not started")
 
 
 class StandupDraft(BaseModel):

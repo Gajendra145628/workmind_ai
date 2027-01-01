@@ -1,4 +1,4 @@
-"""Daily stand-up: draft it from your own activity, edit it, then save it.
+"""Daily stand-up: draft it from your own activity, edit it and save it.
 
 The draft is only a starting point: nothing is saved until you press "Save stand-up".
 Saving again on the same day replaces that day's stand-up.
@@ -51,18 +51,21 @@ def _save(content: str) -> None:
 
 
 def _editor() -> None:
-    with st.form("standup"):
-        content = st.text_area(
-            "Your stand-up",
-            key=TEXT_KEY,
-            height=320,
-            placeholder="Press “Draft with AI” to start from your activity, or write it yourself.",
-        )
-        saved = st.form_submit_button("Save stand-up", type="primary")
-    if saved and not content.strip():
+    content = st.text_area(
+        "Your stand-up",
+        key=TEXT_KEY,
+        height=320,
+        placeholder="Press “Draft with AI” to start from your activity, or write it yourself.",
+    ).strip()
+    if st.button("Save stand-up", type="primary", use_container_width=True):
+        _save_if_written(content)
+
+
+def _save_if_written(content: str) -> None:
+    if content:
+        widgets.run_action(lambda: _save(content), "Stand-up saved.")
+    else:
         st.warning("Write something first.")
-    elif saved:
-        widgets.run_action(lambda: _save(content.strip()), "Stand-up saved.")
 
 
 def _history(standups: list[Row]) -> None:
@@ -76,7 +79,7 @@ def _history(standups: list[Row]) -> None:
             st.markdown(views.plain_dollars(standup["content"]))
 
 
-action = widgets.page_header("Stand-up", "What you did, what's next, and what's in your way.")
+action = widgets.page_header("Stand-up", "A short update to read aloud in your stand-up meeting.")
 try:
     standups = session.client().my_standups()
     _draft_button(action)

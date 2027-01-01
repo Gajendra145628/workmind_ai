@@ -19,9 +19,10 @@ from app.core.errors import LLMOutputError
 from app.models.task import TaskPriority, TaskStatus
 from app.schemas.meeting import MeetingAnalysis
 from app.schemas.metrics import ProjectMetrics
-from app.schemas.report import StandupFacts
-from app.schemas.task import TITLE_MAX_LENGTH, TaskSummary, WorkUpdateRead
+from app.schemas.report import StandupFacts, StandupNote, StandupTask
+from app.schemas.task import TITLE_MAX_LENGTH, TaskSummary
 from app.services.meeting_service import match_owner
+from app.services.standup_facts import last_working_day
 from app.services.standup_service import plain_standup
 from tests.unit.test_llm_and_prompts import _gemini
 
@@ -172,31 +173,60 @@ def test_report_prompt_carries_the_exact_numbers_and_fenced_updates() -> None:
 
 
 def _facts(**lists: list) -> StandupFacts:
-    empty: dict[str, list] = {"completed": [], "work_updates": [], "in_progress": [], "blocked": []}
-    return StandupFacts(since=NOW, **{**empty, **lists})
+    names = ("completed", "work_updates", "in_progress", "blocked", "up_next")
+    empty: dict[str, list] = {name: [] for name in names}
+    return StandupFacts(since=NOW, today=date(2026, 12, 28), **{**empty, **lists})
 
 
-def test_plain_standup_lists_the_facts() -> None:
-    update = WorkUpdateRead(
-        id=1, project_id=1, task_id=None, user_id=1, content="Reviewed the PR", created_at=NOW
-    )
+def _spoken(title: str, status: TaskStatus, note: str | None = None) -> StandupTask:
+    task = _task(1, title, status, date(2026, 12, 25))
+    return StandupTask(**task.model_dump(), project="Apollo", status_note=note)
+
+
+def test_plain_standup_can_be_read_aloud() -> None:
     facts = _facts(
-        completed=[_task(1, "Login page", TaskStatus.COMPLETED)],
-        work_updates=[update],
-        in_progress=[_task(2, "Reports", TaskStatus.IN_PROGRESS, date(2026, 12, 28))],
+        completed=[_spoken(title, TaskStatus.COMPLETED) for title in ("Login", "Search")],
+        work_updates=[StandupNote(content="Found the bug", project="Apollo", task_title="Reports")],
+        in_progress=[_spoken("Reports", TaskStatus.IN_PROGRESS)],
+        blocked=[_spoken("Payments", TaskStatus.BLOCKED, "Waiting for the test account")],
     )
     assert plain_standup(facts) == (
-        "**Yesterday**\n"
-        "- Completed #1 Login page (COMPLETED, HIGH)\n"
-        "- Reviewed the PR\n\n"
-        "**Today**\n"
-        "- #2 Reports (IN_PROGRESS, HIGH, due 2026-12-28)\n\n"
-        "**Blockers**\n"
-        "- Nothing"
+        "Since Thursday 24 December, I finished Login in Apollo and Search in Apollo.\n"
+        "Reports: Found the bug\n\n"
+        "Today I'm working on Reports in Apollo.\n\n"
+        "I'm blocked on:\n"
+        "Payments: Waiting for the test account"
     )
 
 
-def test_standup_prompt_names_the_user_and_window() -> None:
-    prompt = build_standup_prompt("Alice", _facts())
-    assert prompt.startswith("User: Alice\nActivity since 2026-12-24T09:00+00:00:")
-    assert "Tasks blocked:\n(none)" in prompt
+def test_plain_standup_offers_the_next_task_when_none_is_started() -> None:
+    facts = _facts(up_next=[_spoken("Payments", TaskStatus.TODO)])
+    assert "Next, I plan to start Payments in Apollo." in plain_standup(facts)
+    assert plain_standup(_facts()) == (
+        "Since Thursday 24 December, I have no finished work to report.\n\n"
+        "I have no open tasks for today.\n\n"
+        "Nothing is blocking me."
+    )
+
+
+def test_standup_prompt_has_reasons_and_nothing_unspeakable() -> None:
+    blocked = _spoken("Payments", TaskStatus.BLOCKED, "Waiting for the test account")
+    prompt = build_standup_prompt("Alice", _facts(blocked=[blocked]))
+    assert "Today: Monday 28 December\nLast working day: Thursday 24 December" in prompt
+    assert (
+        "- Payments (project Apollo), due Friday 25 December, overdue. "
+        "Note: Waiting for the test account"
+    ) in prompt
+    assert not any(code in prompt for code in ("#1", "HIGH", "2026-"))
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2026, 12, 29), date(2026, 12, 28)),  # Tuesday: Monday
+        (date(2026, 12, 28), date(2026, 12, 25)),  # Monday: Friday
+        (date(2026, 12, 27), date(2026, 12, 25)),  # Sunday: Friday
+    ],
+)
+def test_last_working_day_skips_the_weekend(today: date, expected: date) -> None:
+    assert last_working_day(today) == expected

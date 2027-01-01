@@ -227,7 +227,7 @@ All routes are under `/api/v1` except health checks.
 | GET | `/tasks/{id}/history` | member | Status change history |
 | GET | `/me/tasks` | authenticated | Tasks assigned to me, same filters as project tasks |
 | GET | `/me/dashboard` | authenticated | My open-task counts, overdue, due soon, projects, recent updates |
-| POST | `/me/standup/draft` | authenticated | Draft today's stand-up from my last 24 h (plain template if the AI is down); saves nothing |
+| POST | `/me/standup/draft` | authenticated | Draft today's stand-up from my activity since the last working day (plain template if the AI is down); saves nothing |
 | POST | `/me/standup` | authenticated | `{"content"}`: save today's stand-up (saving again replaces it) |
 | GET | `/me/standups` | authenticated | My recent stand-ups |
 | POST | `/projects/{id}/documents` | manager | Upload PDF/DOCX/TXT/MD (multipart `file`); returns 202, indexing runs in the background |
@@ -341,8 +341,9 @@ notes → Gemini (JSON mode) → validated summary, decisions, action items, ris
   become a task, none do, and every item stays PROPOSED for you to fix.
 - **Reports:** every number comes from SQL and is quoted to the model, which only writes prose.
   If the AI is down you still get the numbers.
-- **Stand-ups:** drafted from your completed tasks and progress notes of the last 24 hours, your
-  in-progress and blocked tasks. Without the AI you get a plain draft from the same facts.
+- **Stand-ups:** a short text to read aloud, drafted from your completed tasks and progress notes since
+  the last working day (on Monday, since Friday), your in-progress tasks, and your blocked tasks with
+  the reason. Without the AI you get a plain draft from the same facts.
 
 ## Project layout
 

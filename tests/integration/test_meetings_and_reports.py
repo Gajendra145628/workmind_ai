@@ -347,8 +347,10 @@ def test_standup_draft_is_built_from_my_own_activity(
     assert [t["id"] for t in facts["in_progress"]] == [tasks["Doing"].id]
     assert [t["id"] for t in facts["blocked"]] == [tasks["Stuck"].id]
     assert [u["content"] for u in facts["work_updates"]] == ["Paired with Bob"]
-    prompt = fake_llm.requests[0].prompt
-    assert "Untouched" not in prompt and "Bob's" not in prompt
+    assert facts["blocked"][0]["status_note"] == "no access"
+    assert facts["in_progress"][0]["project"] == "Apollo"
+    assert [t["title"] for t in facts["up_next"]] == ["Untouched"]
+    assert "Bob's" not in fake_llm.requests[0].prompt
 
 
 def test_standup_draft_works_without_ai(
@@ -359,7 +361,8 @@ def test_standup_draft_works_without_ai(
     resp = client.post(f"{API}/me/standup/draft", headers=headers_for(team.alice))
     assert resp.status_code == 200
     assert resp.json()["ai_generated"] is False
-    assert "Completed #" in resp.json()["draft"] and "no access" not in resp.json()["draft"]
+    assert "I finished Finished in Apollo." in resp.json()["draft"]
+    assert "Stuck: no access" in resp.json()["draft"]
 
 
 def test_saving_a_standup_twice_a_day_replaces_it(

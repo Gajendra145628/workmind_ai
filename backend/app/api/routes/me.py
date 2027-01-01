@@ -29,7 +29,8 @@ def my_dashboard(user: CurrentUser, db: DbSession) -> Dashboard:
 
 @router.post("/standup/draft", response_model=StandupDraft)
 def draft_standup(user: CurrentUser, db: DbSession, llm: LLMDep) -> StandupDraft:
-    """A stand-up drafted from your last day of activity. Nothing is saved: edit it, then
+    """A short text to read aloud, drafted from your activity since the last working day.
+    Nothing is saved: edit it, then
     `POST /me/standup`. Without the AI service you get a plain draft (`ai_generated: false`)."""
     return StandupService(db, user, llm).draft()
 

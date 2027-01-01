@@ -88,6 +88,24 @@ class TaskRepository:
             TaskFilter(project_ids=[project_id], assignee_id=user_id, statuses=open_statuses)
         )
 
+    def titles(self, task_ids: Sequence[int]) -> dict[int, str]:
+        query = select(Task.id, Task.title).where(Task.id.in_(task_ids))
+        return {task_id: title for task_id, title in self._db.execute(query).tuples()}
+
+    def latest_status_notes(self, task_ids: Sequence[int]) -> dict[int, str]:
+        """The note of each task's most recent status change, such as why it is blocked."""
+        query = (
+            select(TaskStatusHistory.task_id, TaskStatusHistory.note)
+            .where(TaskStatusHistory.task_id.in_(task_ids))
+            .distinct(TaskStatusHistory.task_id)
+            .order_by(
+                TaskStatusHistory.task_id,
+                TaskStatusHistory.changed_at.desc(),
+                TaskStatusHistory.id.desc(),
+            )
+        )
+        return {task_id: note for task_id, note in self._db.execute(query).tuples() if note}
+
     def status_history(self, task_id: int) -> list[TaskStatusHistory]:
         query = (
             select(TaskStatusHistory)
