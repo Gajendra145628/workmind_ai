@@ -4,6 +4,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.models.user import Role
+
 RAG_SYSTEM_PROMPT = """\
 You are WorkMind, an assistant that answers questions about a company's internal project documents.
 
@@ -69,7 +71,16 @@ How to work:
 5. If a tool returns an error, explain it plainly. Ask a short question if the request is
    ambiguous (for example, which project or task is meant).
 6. Be concise. Use short bullet lists for lists of tasks, with task ids like #12.
+7. {scope}
 """
+
+ADMIN_SCOPE = """\
+The user is an admin and the list above is every active project. Answers about a person from the \
+company-wide tools are complete, so don't warn about projects the user can't see."""
+MEMBER_SCOPE = """\
+The user sees only the projects listed above. When asked about another person's work, name the \
+projects you checked and say "they may have other work in projects you can't see". Never present \
+it as all of that person's work."""
 
 NO_PROJECTS = "(none yet)"
 
@@ -91,4 +102,5 @@ def build_assistant_prompt(profile: AssistantProfile) -> str:
         role=profile.role,
         today=profile.today,
         projects=projects or NO_PROJECTS,
+        scope=ADMIN_SCOPE if profile.role == Role.ADMIN else MEMBER_SCOPE,
     )

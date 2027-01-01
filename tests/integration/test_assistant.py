@@ -12,11 +12,16 @@ from sqlalchemy.orm import Session
 from app.ai.agent import MAX_STEPS, STEP_LIMIT_ANSWER
 from app.ai.llm import FakeLLM, UnconfiguredLLM
 from app.ai.messages import AssistantMessage, ToolCall, ToolResultMessage, UserMessage
+from app.ai.prompts import ADMIN_SCOPE, MEMBER_SCOPE
 from app.ai.runtime import get_llm
+from app.core.errors import PermissionDeniedError
 from app.main import app
 from app.models.meeting import Meeting
+from app.models.project import Project
 from app.models.task import Task, TaskStatus, WorkUpdate
 from app.models.user import User
+from app.services.company_service import CompanyService
+from app.services.project_service import ProjectService
 from tests.conftest import Team, real_gemini
 
 API = "/api/v1"
@@ -100,6 +105,16 @@ def test_history_is_replayed_and_prompt_names_the_users_projects(
     )
     assert f"- {team.project.id}: Apollo" in request.system
     assert "Alice (role: EMPLOYEE)" in request.system
+    assert MEMBER_SCOPE in request.system
+
+
+def test_an_admins_prompt_says_they_see_everything(
+    client: TestClient, team: Team, headers_for: Headers, fake_llm: FakeLLM
+) -> None:
+    _ask(client, team.admin, headers_for, "hi")
+
+    system = fake_llm.chat_requests[-1].system
+    assert ADMIN_SCOPE in system and MEMBER_SCOPE not in system
 
 
 def test_conversations_are_private(
@@ -176,6 +191,97 @@ def test_project_tasks_tool_names_assignees(
     [result] = _tool_results(fake_llm)
     assert [(t["title"], t["assignee"]) for t in result["tasks"]] == [("Deploy", "Bob")]
     assert {"user_id": team.bob.id, "name": "Bob"} in result["members"]
+
+
+def test_admin_can_ask_about_everyones_tasks(
+    client: TestClient,
+    team: Team,
+    headers_for: Headers,
+    fake_llm: FakeLLM,
+    make_task: Callable[..., Task],
+    make_project: Callable[..., Project],
+) -> None:
+    other = make_project(team.manager, members=[team.bob], name="Gemini")
+    make_task(team.project, team.manager, "Deploy", assignee_id=team.bob.id)
+    make_task(other, team.manager, "Dock", assignee_id=team.bob.id)
+    make_task(other, team.manager, "Nobody's task")
+    _script(
+        fake_llm,
+        ToolCall("list_people"),
+        ToolCall("get_all_tasks", {"assignee_id": team.bob.id}),
+        ToolCall("get_all_tasks", {"unassigned": True}),
+    )
+
+    _ask(client, team.admin, headers_for, "what is Bob doing, and what is unassigned?")
+
+    people, bobs, unassigned = _tool_results(fake_llm)
+    [bob] = [p for p in people["people"] if p["user_id"] == team.bob.id]
+    assert (bob["name"], bob["projects"], bob["open_tasks"]) == ("Bob", ["Apollo", "Gemini"], 2)
+    assert "email" not in bob
+    assert {(t["title"], t["project"], t["assignee"]) for t in bobs["tasks"]} == {
+        ("Deploy", "Apollo", "Bob"),
+        ("Dock", "Gemini", "Bob"),
+    }
+    assert [t["title"] for t in unassigned["tasks"]] == ["Nobody's task"]
+
+
+def test_all_tasks_reports_the_full_total_when_the_list_is_cut(
+    client: TestClient,
+    team: Team,
+    headers_for: Headers,
+    fake_llm: FakeLLM,
+    make_task: Callable[..., Task],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.ai.tools.TASK_RESULT_LIMIT", 1)
+    make_task(team.project, team.manager, "One")
+    make_task(team.project, team.manager, "Two")
+    _script(fake_llm, ToolCall("get_all_tasks"))
+
+    _ask(client, team.admin, headers_for, "list every task")
+
+    [result] = _tool_results(fake_llm)
+    assert (result["total"], result["shown"], len(result["tasks"])) == (2, 1, 1)
+
+
+def test_company_answers_leave_out_archived_projects(
+    client: TestClient,
+    db: Session,
+    team: Team,
+    headers_for: Headers,
+    fake_llm: FakeLLM,
+    make_task: Callable[..., Task],
+) -> None:
+    make_task(team.project, team.manager, "Deploy", assignee_id=team.bob.id)
+    ProjectService(db, team.manager).archive(team.project.id)
+    _script(fake_llm, ToolCall("list_people"), ToolCall("get_all_tasks"))
+
+    _ask(client, team.admin, headers_for, "who is busy?")
+
+    people, tasks = _tool_results(fake_llm)
+    [bob] = [p for p in people["people"] if p["user_id"] == team.bob.id]
+    assert (bob["projects"], bob["open_tasks"], tasks["total"]) == ([], 0, 0)
+
+
+@pytest.mark.parametrize("person", ["alice", "manager"])
+def test_company_tools_are_for_admins_only(
+    client: TestClient,
+    db: Session,
+    team: Team,
+    headers_for: Headers,
+    fake_llm: FakeLLM,
+    person: str,
+) -> None:
+    user = getattr(team, person)
+    _script(fake_llm, ToolCall("list_people"), ToolCall("get_all_tasks"))
+
+    _ask(client, user, headers_for, "what is everyone doing?")
+
+    offered = {spec.name for spec in fake_llm.chat_requests[0].tools}
+    assert offered.isdisjoint({"list_people", "get_all_tasks"})
+    assert all("error" in result for result in _tool_results(fake_llm))
+    with pytest.raises(PermissionDeniedError):
+        CompanyService(db, user)
 
 
 def test_project_metrics_tool(
@@ -476,3 +582,16 @@ def test_real_gemini_reads_tasks_and_proposes_a_change(
     assert proposed.status_code == 200, proposed.json()
     [action] = proposed.json()["actions"]
     assert (action["status"], action["payload"]["status"]) == ("PENDING", "IN_PROGRESS")
+
+
+@pytest.mark.live
+@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="needs GEMINI_API_KEY")
+def test_real_gemini_tells_an_admin_what_someone_is_working_on(
+    client: TestClient, team: Team, headers_for: Headers, make_task: Callable[..., Task]
+) -> None:
+    app.dependency_overrides[get_llm] = real_gemini
+    make_task(team.project, team.manager, "Fix the login page", assignee_id=team.bob.id)
+
+    reply = _ask(client, team.admin, headers_for, "Which tasks does Bob have?")
+
+    assert "login" in reply["content"].lower()

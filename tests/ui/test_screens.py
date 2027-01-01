@@ -108,6 +108,11 @@ def test_clicking_an_example_asks_it() -> None:
     assert fake.called("send_message") == [(42, "What are my overdue tasks?")]
 
 
+def test_admins_get_examples_about_the_whole_company() -> None:
+    at = screen(ASSISTANT.path, FakeClient(), ADMIN).run()
+    assert at.button[0].label == "Who has the most open tasks?"
+
+
 def _with_proposal(status: str) -> AppTest:
     reply = chat_message("ASSISTANT", "Please confirm.", actions=[action(status=status)])
     fake = FakeClient(conversations=[{"id": 5, "title": "Tasks"}], messages=[reply])

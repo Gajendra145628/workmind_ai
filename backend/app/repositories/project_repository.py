@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -33,6 +35,19 @@ class ProjectRepository:
             .order_by(ProjectMember.created_at, ProjectMember.user_id)
         )
         return list(self._db.scalars(query))
+
+    def active_names_by_member(self) -> dict[int, list[str]]:
+        """The names of the projects each user belongs to, without archived ones."""
+        query = (
+            select(ProjectMember.user_id, Project.name)
+            .join(Project, Project.id == ProjectMember.project_id)
+            .where(Project.archived_at.is_(None))
+            .order_by(Project.name, Project.id)
+        )
+        names: dict[int, list[str]] = defaultdict(list)
+        for user_id, name in self._db.execute(query).tuples():
+            names[user_id].append(name)
+        return names
 
     def count_managers(self, project_id: int) -> int:
         query = select(func.count()).where(

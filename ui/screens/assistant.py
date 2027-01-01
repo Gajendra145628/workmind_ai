@@ -24,6 +24,12 @@ EXAMPLES = (
     "How are my projects doing?",
     "What do our documents cover?",
 )
+ADMIN_EXAMPLES = (
+    "Who has the most open tasks?",
+    "Which tasks are overdue, and who owns them?",
+    "Which tasks have nobody assigned?",
+    "How are all the projects doing?",
+)
 
 
 def _conversation_picker(slot: DeltaGenerator) -> int:
@@ -69,12 +75,13 @@ def _render_action(action: dict[str, Any]) -> None:
             widgets.run_action(lambda: client.reject_action(action["id"]), "Change discarded.")
 
 
-def _examples() -> str | None:
+def _examples(user: dict[str, Any]) -> str | None:
     """The example question that was clicked, if any."""
     st.markdown("### What would you like to know?")
     clicked = None
     columns = st.columns(2)
-    for position, example in enumerate(EXAMPLES):
+    examples = ADMIN_EXAMPLES if user["role"] == views.ROLE_ADMIN else EXAMPLES
+    for position, example in enumerate(examples):
         if columns[position % 2].button(example, use_container_width=True):
             clicked = example
     return clicked
@@ -107,7 +114,7 @@ except ApiError as error:
     session.show_error(error)
     st.stop()
 
-example = None if messages else _examples()
+example = None if messages else _examples(session.current_user())
 for message in messages:
     _render_message(message)
 

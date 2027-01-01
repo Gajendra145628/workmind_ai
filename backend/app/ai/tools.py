@@ -1,7 +1,8 @@
 """The assistant's tools: thin wrappers over the application services.
 
 A `Toolbox` is built per request and bound to the signed-in user, so the model can never act
-as anyone else: no tool takes a user id. Read tools run immediately. Write tools only
+as anyone else. Tools about the whole company are offered to admins only. Read tools run
+immediately. Write tools only
 *propose* a change (see `PendingActionService`); the user confirms it in the UI.
 
 Tool failures (no access, invalid arguments, a rule violation) are returned to the model as
@@ -18,13 +19,17 @@ from sqlalchemy.orm import Session
 from app.ai.llm import LLMClient
 from app.ai.messages import ToolCall, ToolResultMessage, ToolSpec
 from app.ai.tool_schema import tool_parameters
+from app.core import clock
 from app.core.errors import AppError
 from app.kb.runtime import KnowledgeBase
 from app.models.task import Task, TaskStatus
 from app.models.user import User
+from app.repositories.task_repository import TaskFilter
 from app.schemas.document import QUERY_MAX_LENGTH, SearchResult
 from app.schemas.meeting import MEETING_NOTES_MAX_LENGTH, MEETING_TITLE_MAX_LENGTH, MeetingCreate
 from app.schemas.task import NOTE_MAX_LENGTH, StatusChange, TaskListParams
+from app.services import user_service
+from app.services.company_service import CompanyService
 from app.services.meeting_service import MeetingService
 from app.services.metrics_service import MetricsService
 from app.services.pending_action_service import PendingActionService
@@ -57,6 +62,15 @@ class MyTasksArgs(BaseModel):
 class ProjectTasksArgs(MyTasksArgs):
     project_id: int
     assignee_id: int | None = Field(default=None, description="Only tasks assigned to this user")
+
+
+class AllTasksArgs(MyTasksArgs):
+    assignee_id: int | None = Field(default=None, description="Only tasks assigned to this user")
+    unassigned: bool = Field(default=False, description="Only tasks nobody is assigned to")
+
+
+class NoArgs(BaseModel):
+    pass
 
 
 class ProjectArgs(BaseModel):
@@ -106,10 +120,14 @@ class ToolDefinition:
     description: str
     arguments: type[BaseModel]
     handler: Callable[["Toolbox", Any], dict[str, Any]]
+    admin_only: bool = False
 
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(self.name, self.description, tool_parameters(self.arguments))
+
+    def is_offered_to(self, user: User) -> bool:
+        return user.is_admin or not self.admin_only
 
 
 @dataclass
@@ -123,14 +141,15 @@ class Toolbox:
 
     @property
     def specs(self) -> tuple[ToolSpec, ...]:
-        return TOOL_SPECS
+        user = self.context.user
+        return tuple(tool.spec for tool in TOOL_DEFINITIONS if tool.is_offered_to(user))
 
     def run(self, call: ToolCall) -> ToolResultMessage:
         return ToolResultMessage(tool_name=call.name, result=self._result_of(call))
 
     def _result_of(self, call: ToolCall) -> dict[str, Any]:
         tool = TOOLS_BY_NAME.get(call.name)
-        if tool is None:
+        if tool is None or not tool.is_offered_to(self.context.user):
             return {"error": f"Unknown tool '{call.name}'"}
         try:
             return tool.handler(self, tool.arguments.model_validate(call.arguments))
@@ -166,6 +185,25 @@ class Toolbox:
         names = self._member_names(args.project_id)
         members = [{"user_id": user_id, "name": name} for user_id, name in names.items()]
         return {"tasks": [_task_row(task, names) for task in tasks], "members": members}
+
+    def _people(self, _args: NoArgs) -> dict[str, Any]:
+        workloads = CompanyService(self.context.db, self.context.user).workloads()
+        return {"people": [person.model_dump(mode="json") for person in workloads]}
+
+    def _all_tasks(self, args: AllTasksArgs) -> dict[str, Any]:
+        ctx = self.context
+        criteria = TaskFilter(
+            statuses=args.status,
+            assignee_id=args.assignee_id,
+            unassigned_only=args.unassigned,
+            overdue_as_of=clock.today() if args.overdue else None,
+            limit=TASK_RESULT_LIMIT,
+        )
+        tasks, total = CompanyService(ctx.db, ctx.user).find_tasks(criteria)
+        names = {user.id: user.full_name for user in user_service.list_users(ctx.db)}
+        projects = {p.id: p.name for p in ProjectService(ctx.db, ctx.user).list_visible()}
+        rows = [{**_task_row(task, names), "project": projects[task.project_id]} for task in tasks]
+        return {"total": total, "shown": len(rows), "tasks": rows}
 
     def _project_metrics(self, args: ProjectArgs) -> dict[str, Any]:
         metrics = MetricsService(self.context.db, self.context.user).project_metrics(
@@ -246,6 +284,22 @@ TOOL_DEFINITIONS = (
         "List the tasks of one project, optionally filtered.",
         ProjectTasksArgs,
         Toolbox._project_tasks,
+    ),
+    ToolDefinition(
+        "list_people",
+        "Every user in the company with their role, projects and exact open, blocked, overdue and "
+        "completed task counts. Use it to compare workloads, or to find a person's user_id.",
+        NoArgs,
+        Toolbox._people,
+        admin_only=True,
+    ),
+    ToolDefinition(
+        "get_all_tasks",
+        "List tasks across every active project, optionally for one person, unassigned, by status "
+        "or overdue. `total` is the exact number of matches; `tasks` may show only the first ones.",
+        AllTasksArgs,
+        Toolbox._all_tasks,
+        admin_only=True,
     ),
     ToolDefinition(
         "get_project_metrics",

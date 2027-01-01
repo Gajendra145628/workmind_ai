@@ -19,6 +19,7 @@ class TaskFilter:
 
     project_ids: Sequence[int] | None = None
     assignee_id: int | None = None
+    unassigned_only: bool = False
     statuses: Sequence[TaskStatus] | None = None
     priority: TaskPriority | None = None
     due_before: date | None = None
@@ -65,6 +66,12 @@ class TaskRepository:
         query = _apply_filter(select(func.count()).select_from(Task), criteria)
         return self._db.scalar(query) or 0
 
+    def count_by_assignee(self, criteria: TaskFilter) -> dict[int, int]:
+        """Matching tasks per assignee id; people without any are left out."""
+        query = _apply_filter(select(Task.assignee_id, func.count()), criteria)
+        query = query.where(Task.assignee_id.is_not(None)).group_by(Task.assignee_id)
+        return {user_id: total for user_id, total in self._db.execute(query).tuples()}
+
     def count_by_status(self, project_id: int) -> dict[TaskStatus, int]:
         query = (
             select(Task.status, func.count())
@@ -106,6 +113,8 @@ def _membership_conditions(criteria: TaskFilter) -> list[ColumnElement[bool]]:
         conditions.append(Task.project_id.in_(active))
     if criteria.assignee_id is not None:
         conditions.append(Task.assignee_id == criteria.assignee_id)
+    if criteria.unassigned_only:
+        conditions.append(Task.assignee_id.is_(None))
     if criteria.statuses is not None:
         conditions.append(Task.status.in_(criteria.statuses))
     if criteria.priority is not None:

@@ -181,7 +181,7 @@ Run these from the `workmind_ai` folder as `bash scripts/workmind.sh <command>`.
 | Screen | Everyone (in their projects) | Project managers | Admins |
 |---|---|---|---|
 | Home | Your open, overdue and due-soon tasks, your projects' progress, and recent updates | | |
-| Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | |
+| Assistant | Ask about tasks, metrics, documents; confirm proposed changes | | Ask about everyone's tasks and workload |
 | Stand-up | Draft from your own activity, edit, save (one per day) | | |
 | Projects | Cards with progress; open one for its overview, members and activity | Create; edit, archive, restore, add/remove members and change their project role, in projects they manage | All projects |
 | Tasks | My tasks by urgency, with one-click Start / Mark done, or a project's as a list or board; search; click a task to open it; create for themselves, update their own tasks | Assign, edit, archive | All projects |
@@ -304,6 +304,8 @@ your question + recent history (PostgreSQL)
 | `search_project_documents` | Semantic search over documents you can read; results are numbered sources the answer cites as [n] |
 | `get_my_tasks` | Your tasks across projects (status / overdue filters) |
 | `get_project_tasks` | One project's tasks, with assignee names |
+| `list_people` | **Admins only:** everyone's role, projects and task counts |
+| `get_all_tasks` | **Admins only:** tasks across all projects, for one person, unassigned, by status or overdue |
 | `get_project_metrics` | Counts, completion %, blocked / overdue / due-soon tasks |
 | `generate_project_report` | A project report: exact metrics plus a written summary |
 | `summarize_meeting` | Summary, decisions, action items, risks of pasted notes (saves nothing) |
@@ -314,7 +316,8 @@ your question + recent history (PostgreSQL)
   the change is allowed right now. Nothing changes until you press **Confirm**, which runs the
   normal task service (all rules and the audit log apply). Confirming twice gives 409;
   someone else's action gives 404; a change that's no longer valid fails and stays pending.
-- **No impersonation:** tools are bound to the signed-in user; no tool takes a user id.
+- **No impersonation:** tools always run as the signed-in user. The two company-wide tools are
+  offered only to admins, and the service refuses everyone else.
 - **Errors go back to the model:** no access, bad arguments or a rule violation come back as
   a tool error the assistant explains, instead of failing the turn.
 - **History:** questions and answers are stored per conversation (private to you); the last
