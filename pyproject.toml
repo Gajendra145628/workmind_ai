@@ -16,6 +16,7 @@ ignore = ["B008"]  # FastAPI Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]  # asserts and hard-coded test passwords are fine in tests
+"ui/views/__init__.py" = ["F401"]  # re-exports the helpers of its modules
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]

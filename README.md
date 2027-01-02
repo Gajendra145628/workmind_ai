@@ -367,7 +367,7 @@ ui/
   api_client.py the only HTTP boundary to the API (raises ApiError)
   screens/      login, home, assistant, stand-up, projects, tasks, meetings, reports, documents, admin
   *_widgets.py  pop-ups for tasks, people, projects and documents; task_lists.py the task lists
-  views.py      pure formatting helpers; widgets.py shared layout pieces; style.py the CSS
+  views/        pure formatting helpers, one file per topic; widgets.py shared layout pieces; style.py the CSS
 scripts/        dev.sh starts API + UI together; workmind.sh runs the admin commands
 migrations/   Alembic migrations
 tests/        unit/ (no external deps), integration/ (real PostgreSQL),
