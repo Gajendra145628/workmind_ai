@@ -114,10 +114,7 @@ class TaskService:
         task = self.get_for_progress_update(task_id)
         if task.status == change.status:
             raise ConflictError(f"Task is already {change.status.value}")
-        if not task.can_transition_to(change.status):
-            raise ConflictError(
-                f"Cannot move a task from {task.status.value} to {change.status.value}"
-            )
+        task.ensure_can_transition_to(change.status)
         return task
 
     def status_history(self, task_id: int) -> list[TaskStatusHistory]:

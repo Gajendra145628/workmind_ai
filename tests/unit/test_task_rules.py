@@ -5,6 +5,7 @@ import pytest
 from freezegun import freeze_time
 from pydantic import ValidationError
 
+from app.core.errors import ConflictError
 from app.models.task import ALLOWED_TRANSITIONS, Task, TaskPriority, TaskStatus
 from app.schemas.project import ProjectCreate, ProjectUpdate
 from app.schemas.task import StatusChange, TaskUpdate
@@ -122,3 +123,11 @@ def test_apply_changes_returns_json_friendly_diff_and_skips_unchanged() -> None:
         "due_date": {"from": "2030-01-01", "to": "2030-02-01"},
     }
     assert task.priority == TaskPriority.HIGH
+
+
+def test_a_forbidden_transition_is_refused_by_the_task_itself() -> None:
+    task = _task(status=TaskStatus.TODO)
+    with pytest.raises(ConflictError, match="Cannot move a task from TODO to COMPLETED"):
+        task.transition_to(TaskStatus.COMPLETED)
+    assert task.status == TaskStatus.TODO
+    assert task.completed_at is None

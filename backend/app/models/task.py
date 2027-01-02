@@ -5,6 +5,7 @@ from sqlalchemy import Date, DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core import clock
+from app.core.errors import ConflictError
 from app.db.base import Base, TimestampMixin
 from app.db.types import string_enum
 
@@ -70,8 +71,13 @@ class Task(TimestampMixin, Base):
     def can_transition_to(self, target: TaskStatus) -> bool:
         return target in ALLOWED_TRANSITIONS[self.status]
 
+    def ensure_can_transition_to(self, target: TaskStatus) -> None:
+        if not self.can_transition_to(target):
+            raise ConflictError(f"Cannot move a task from {self.status.value} to {target.value}")
+
     def transition_to(self, target: TaskStatus) -> None:
-        """Apply a status change already validated by the caller; keeps completed_at in step."""
+        """Change the status if the rules allow it; keeps completed_at in step."""
+        self.ensure_can_transition_to(target)
         self.status = target
         self.completed_at = clock.now() if target == TaskStatus.COMPLETED else None
 
