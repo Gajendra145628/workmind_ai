@@ -217,6 +217,17 @@ def active_pill(user: Row) -> str:
     return ":green-background[Active]" if user["is_active"] else ":gray-background[Deactivated]"
 
 
+def deactivation_warning(user: Row, work: Row) -> str:
+    """The question to ask first, or "" when there is nothing to ask.
+
+    The API refuses to deactivate a project's only manager, so there is no question then either.
+    """
+    if not work["open_tasks"] or work["only_manager_of"]:
+        return ""
+    open_tasks = plural(work["open_tasks"], "open task")
+    return f"{user['full_name']} has {open_tasks}. Deactivate anyway?"
+
+
 def people_count(users: list[Row]) -> str:
     """e.g. `3 people · 1 employee · 1 project manager · 1 admin`."""
     counts = [

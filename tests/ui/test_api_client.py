@@ -212,6 +212,7 @@ def test_user_admin_calls(client: TestClient, team: Team) -> None:
     admin = _signed_in(client, team.admin)
     assert team.bob.id in {u["id"] for u in admin.list_users()}
     assert team.bob.id in {u["id"] for u in _signed_in(client, team.manager).user_directory()}
+    assert admin.open_work(team.manager.id)["only_manager_of"] == [team.project.name]
     assert admin.update_user(team.bob.id, {"role": "PROJECT_MANAGER"})["role"] == "PROJECT_MANAGER"
     with pytest.raises(ApiError) as caught:
         _signed_in(client, team.alice).user_directory()

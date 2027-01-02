@@ -121,7 +121,9 @@ class ProjectService:
         return member
 
     def _ensure_not_last_manager(self, member: ProjectMember) -> None:
-        if member.is_manager and self._projects.count_managers(member.project_id) <= 1:
+        if not member.is_manager:
+            return
+        if not self._projects.has_other_manager(member.project_id, member.user_id):
             raise BusinessRuleError("Cannot remove the last manager of a project")
 
     def _ensure_removable(self, member: ProjectMember) -> None:

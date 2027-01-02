@@ -188,6 +188,10 @@ class WorkMindClient:
         """Managers and admins: active users' names and emails, for adding project members."""
         return self._request("GET", "/users/directory")
 
+    def open_work(self, user_id: int) -> Json:
+        """Admins only: open tasks and projects nobody else manages."""
+        return self._request("GET", f"/users/{user_id}/open-work")
+
     def update_user(self, user_id: int, changes: Json) -> Json:
         return self._request("PATCH", f"/users/{user_id}", json=changes)
 

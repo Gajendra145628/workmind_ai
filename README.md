@@ -203,7 +203,8 @@ All routes are under `/api/v1` except health checks.
 | GET | `/users/me` | authenticated | Current user |
 | GET | `/users` | ADMIN | List users |
 | GET | `/users/directory` | PM, ADMIN | Active users' id, name, email and role, for adding project members |
-| PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves; demoting to EMPLOYEE also ends the user's project MANAGER roles) |
+| GET | `/users/{id}/open-work` | ADMIN | Open tasks and projects with no other active manager, checked before deactivating |
+| PATCH | `/users/{id}` | ADMIN | Change `role` / `is_active` (audited; admins cannot demote or deactivate themselves; demoting to EMPLOYEE or deactivating also ends the user's project MANAGER roles, and is refused while they are an active project's only manager) |
 | POST | `/projects` | PM, ADMIN | Create a project; the creator becomes its MANAGER |
 | GET | `/projects` | authenticated | Projects you are a member of (admins: all); `?include_archived=true` |
 | GET / PATCH | `/projects/{id}` | member / manager | View / edit a project |

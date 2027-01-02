@@ -1,9 +1,10 @@
 from collections import defaultdict
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, select, update
 from sqlalchemy.orm import Session
 
 from app.models.project import Project, ProjectMember, ProjectRole
+from app.models.user import User
 
 
 class ProjectRepository:
@@ -49,12 +50,25 @@ class ProjectRepository:
             names[user_id].append(name)
         return names
 
-    def count_managers(self, project_id: int) -> int:
-        query = select(func.count()).where(
-            ProjectMember.project_id == project_id,
-            ProjectMember.project_role == ProjectRole.MANAGER,
+    def has_other_manager(self, project_id: int, user_id: int) -> bool:
+        """Whether someone else who can still sign in manages the project."""
+        query = _managed_by_others(user_id).where(ProjectMember.project_id == project_id)
+        return self._db.scalar(query.limit(1)) is not None
+
+    def names_managed_only_by(self, user_id: int) -> list[str]:
+        """Active projects this user manages without another manager who can still sign in."""
+        query = (
+            select(Project.name)
+            .join(ProjectMember)
+            .where(
+                ProjectMember.user_id == user_id,
+                ProjectMember.project_role == ProjectRole.MANAGER,
+                Project.archived_at.is_(None),
+                Project.id.not_in(_managed_by_others(user_id)),
+            )
+            .order_by(Project.name, Project.id)
         )
-        return self._db.scalar(query) or 0
+        return list(self._db.scalars(query))
 
     def demote_manager(self, user_id: int) -> list[int]:
         """Make the user a plain member wherever they are MANAGER; returns those project ids."""
@@ -72,3 +86,16 @@ class ProjectRepository:
     def member_project_ids(self, user_id: int) -> list[int]:
         query = select(ProjectMember.project_id).where(ProjectMember.user_id == user_id)
         return list(self._db.scalars(query))
+
+
+def _managed_by_others(user_id: int) -> Select[tuple[int]]:
+    """Ids of projects with an active manager other than this user."""
+    return (
+        select(ProjectMember.project_id)
+        .join(User, User.id == ProjectMember.user_id)
+        .where(
+            ProjectMember.project_role == ProjectRole.MANAGER,
+            ProjectMember.user_id != user_id,
+            User.is_active.is_(True),
+        )
+    )

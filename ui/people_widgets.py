@@ -8,6 +8,7 @@ from ui import session, views, widgets
 
 Member = dict[str, Any]
 User = dict[str, Any]
+PENDING_DEACTIVATION_KEY = "pending_deactivation"
 
 
 # --- project members ----------------------------------------------------------------------------
@@ -89,6 +90,12 @@ def _remove_member(project_id: int, member: Member) -> None:
 # --- user accounts ------------------------------------------------------------------------------
 
 
+def open_user_editor(user: User) -> None:
+    """Start fresh: a warning left from an earlier, closed pop-up must not come back."""
+    st.session_state.pop(PENDING_DEACTIVATION_KEY, None)
+    edit_user(user)
+
+
 @st.dialog("Edit user")
 def edit_user(user: User) -> None:
     with widgets.api_errors_shown():
@@ -107,15 +114,39 @@ def user_form(user: User) -> None:
             format_func=views.humanize,
         )
         is_active = st.checkbox("Active (can sign in)", value=user["is_active"])
-        if st.form_submit_button("Save", type="primary"):
-            _save_user(user, {"role": role, "is_active": is_active})
+        submitted = st.form_submit_button("Save", type="primary")
+    if submitted:
+        _review_user(user, {"role": role, "is_active": is_active})
+    _deactivation_confirmation(user)
 
 
-def _save_user(user: User, edited: dict[str, Any]) -> None:
+def _review_user(user: User, edited: dict[str, Any]) -> None:
+    """Save the changes, or ask first if a deactivation would leave open tasks behind."""
+    st.session_state.pop(PENDING_DEACTIVATION_KEY, None)
     changes = views.changed_fields(user, edited)
     if not changes:
         st.info("Nothing changed.")
         return
+    warning = ""
+    if changes.get("is_active") is False:
+        warning = views.deactivation_warning(user, session.client().open_work(user["id"]))
+    if warning:
+        st.session_state[PENDING_DEACTIVATION_KEY] = (user["id"], changes, warning)
+    else:
+        _save_user(user, changes)
+
+
+def _deactivation_confirmation(user: User) -> None:
+    user_id, changes, warning = st.session_state.get(PENDING_DEACTIVATION_KEY, (None, {}, ""))
+    if user_id != user["id"]:
+        return
+    st.warning(warning)
+    st.caption("Nothing is deleted. To reassign the tasks first, close this window.")
+    if st.button("Deactivate anyway", use_container_width=True):
+        _save_user(user, changes)
+
+
+def _save_user(user: User, changes: dict[str, Any]) -> None:
     widgets.run_action(
         lambda: session.client().update_user(user["id"], changes), f"{user['full_name']} updated."
     )

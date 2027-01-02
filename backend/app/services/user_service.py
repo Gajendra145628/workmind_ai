@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AuthenticationError, BusinessRuleError, ConflictError, NotFoundError
 from app.core.security import hash_password, verify_dummy_password, verify_password
-from app.models.user import Role, User
+from app.models.user import MANAGING_ROLES, Role, User
 from app.repositories.project_repository import ProjectRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import UserAdminUpdate, UserCreate
@@ -90,6 +90,7 @@ def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUp
     target = get_by_id(db, user_id)
     if target.id == actor.id:
         _ensure_no_self_lockout(changes)
+    _ensure_projects_keep_a_manager(db, target, changes)
     diff = _apply_admin_changes(target, changes)
     if diff:
         details = {**diff, **_drop_manager_rights(db, target)}
@@ -106,9 +107,27 @@ def admin_update(db: Session, *, actor: User, user_id: int, changes: UserAdminUp
     return target
 
 
+def _ensure_projects_keep_a_manager(db: Session, target: User, changes: UserAdminUpdate) -> None:
+    """Refuse a demotion or deactivation that would leave a project without a working manager."""
+    if _keeps_manager_rights(target, changes):
+        return
+    names = ProjectRepository(db).names_managed_only_by(target.id)
+    if names:
+        raise BusinessRuleError(
+            f"{target.full_name} is the only manager of {', '.join(names)}. "
+            "Choose another manager first."
+        )
+
+
+def _keeps_manager_rights(target: User, changes: UserAdminUpdate) -> bool:
+    role = changes.role or target.role
+    is_active = target.is_active if changes.is_active is None else changes.is_active
+    return is_active and role in MANAGING_ROLES
+
+
 def _drop_manager_rights(db: Session, target: User) -> dict[str, list[int]]:
-    """An employee can't manage projects, so a demotion also ends their project MANAGER roles."""
-    if target.can_manage_projects:
+    """Employees and deactivated users can't manage projects, so their MANAGER roles end."""
+    if target.can_manage_projects and target.is_active:
         return {}
     project_ids = ProjectRepository(db).demote_manager(target.id)
     return {"no_longer_manages": project_ids} if project_ids else {}

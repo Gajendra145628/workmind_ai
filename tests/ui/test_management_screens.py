@@ -319,3 +319,47 @@ def test_refused_actions_show_the_api_reason() -> None:
     _widget(at.button, "Save").click().run()
     assert at.error[0].value == "Cannot remove the last admin"
     assert FLASH_KEY not in at.session_state
+
+
+def _deactivate(fake: FakeClient, person: dict[str, Any]) -> AppTest:
+    at = popup("ui.people_widgets", "user_form", fake, ADMIN, account(person))
+    _widget(at.checkbox, "Active (can sign in)").uncheck()
+    _widget(at.button, "Save").click().run()
+    assert not at.exception
+    return at
+
+
+def test_deactivating_someone_with_open_tasks_asks_first() -> None:
+    fake = FakeClient(work_left={"open_tasks": 4, "only_manager_of": []})
+    at = _deactivate(fake, MANAGER)
+    assert at.warning[0].value == f"{MANAGER['full_name']} has 4 open tasks. Deactivate anyway?"
+    assert fake.called("update_user") == []
+
+    _widget(at.button, "Deactivate anyway").click().run()
+    assert fake.called("update_user") == [(MANAGER["id"], {"is_active": False})]
+
+
+def test_the_only_manager_of_a_project_cannot_be_deactivated_anyway() -> None:
+    fake = FakeClient(
+        work_left={"open_tasks": 4, "only_manager_of": ["Customer Portal"]},
+        update_error=ApiError(422, "Pat is the only manager of Customer Portal."),
+    )
+    at = _deactivate(fake, MANAGER)
+    assert at.error[0].value == "Pat is the only manager of Customer Portal."
+    assert "Deactivate anyway" not in _labels(at.button)
+
+
+def test_deactivating_someone_without_work_needs_no_confirmation() -> None:
+    fake = FakeClient()
+    at = _deactivate(fake, EMPLOYEE)
+    assert not at.warning
+    assert fake.called("update_user") == [(EMPLOYEE["id"], {"is_active": False})]
+
+
+def test_keeping_the_account_active_drops_the_warning() -> None:
+    fake = FakeClient(work_left={"open_tasks": 1, "only_manager_of": []})
+    at = _deactivate(fake, EMPLOYEE)
+    _widget(at.checkbox, "Active (can sign in)").check()
+    _widget(at.button, "Save").click().run()
+    assert not at.warning
+    assert fake.called("update_user") == []

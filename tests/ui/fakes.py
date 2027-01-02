@@ -209,6 +209,7 @@ class FakeClient:
     accounts: list[Json] = field(
         default_factory=lambda: [account(ADMIN), account(MANAGER), account(EMPLOYEE, False)]
     )
+    work_left: Json = field(default_factory=lambda: {"open_tasks": 0, "only_manager_of": []})
     conversations: list[Json] = field(default_factory=list)
     messages: list[Json] = field(default_factory=list)
     reply: Json = field(
@@ -332,6 +333,9 @@ class FakeClient:
     # users
     def list_users(self) -> list[Json]:
         return self.accounts
+
+    def open_work(self, user_id: int) -> Json:
+        return self.work_left
 
     def update_user(self, user_id: int, changes: Json) -> Json:
         if self.update_error:

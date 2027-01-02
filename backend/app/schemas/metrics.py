@@ -39,6 +39,13 @@ class PersonWorkload(BaseModel):
     completed_tasks: int
 
 
+class OpenWork(BaseModel):
+    """What someone would leave behind in active projects if their account were deactivated."""
+
+    open_tasks: int
+    only_manager_of: list[str]
+
+
 class Dashboard(BaseModel):
     as_of: date
     open_task_counts: dict[str, int]

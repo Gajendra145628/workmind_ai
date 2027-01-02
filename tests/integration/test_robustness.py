@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy.orm import Session
 
 from app.core.errors import LLMUnavailableError
@@ -69,29 +70,86 @@ def test_passwords_are_not_trimmed(client: TestClient) -> None:
 # --- roles --------------------------------------------------------------------------------------
 
 
-def _set_account_role(client: TestClient, team: Team, role: str) -> None:
+DEMOTION = {"role": "EMPLOYEE"}
+DEACTIVATION = {"is_active": False}
+
+
+def _update_manager_account(client: TestClient, team: Team, changes: dict) -> Response:
     url = f"{API}/users/{team.manager.id}"
-    response = client.patch(url, json={"role": role}, headers=auth_headers(team.admin))
-    assert response.status_code == 200
+    return client.patch(url, json=changes, headers=auth_headers(team.admin))
+
+
+def _add_second_manager(client: TestClient, team: Team) -> None:
+    response = client.post(
+        f"{API}/projects/{team.project.id}/members",
+        json={"user_id": team.admin.id, "project_role": "MANAGER"},
+        headers=auth_headers(team.manager),
+    )
+    assert response.status_code == 201
+
+
+def _manager_membership(client: TestClient, team: Team) -> dict:
+    url = f"{API}/projects/{team.project.id}/members"
+    members = client.get(url, headers=auth_headers(team.admin)).json()
+    return next(m for m in members if m["user_id"] == team.manager.id)
+
+
+@pytest.mark.parametrize("changes", [DEMOTION, DEACTIVATION])
+def test_a_projects_only_manager_cannot_be_demoted_or_deactivated(
+    client: TestClient, team: Team, changes: dict
+) -> None:
+    response = _update_manager_account(client, team, changes)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "Pat Manager is the only manager of Apollo. Choose another manager first."
+    )
+    membership = _manager_membership(client, team)
+    assert (membership["account_role"], membership["project_role"]) == (
+        "PROJECT_MANAGER",
+        "MANAGER",
+    )
+    # Their account still works, so they can hand the project over.
+    assert client.get(f"{API}/users/me", headers=auth_headers(team.manager)).status_code == 200
+
+
+def test_an_archived_project_does_not_block_a_deactivation(client: TestClient, team: Team) -> None:
+    url = f"{API}/projects/{team.project.id}/archive"
+    assert client.post(url, headers=auth_headers(team.manager)).status_code == 200
+    assert _update_manager_account(client, team, DEACTIVATION).status_code == 200
+
+
+def test_reactivated_managers_come_back_as_plain_members(client: TestClient, team: Team) -> None:
+    _add_second_manager(client, team)
+    assert _update_manager_account(client, team, DEACTIVATION).status_code == 200
+    assert _update_manager_account(client, team, {"is_active": True}).status_code == 200
+    assert _manager_membership(client, team)["project_role"] == "MEMBER"
+
+
+def test_a_deactivated_manager_does_not_count_as_the_other_manager(
+    client: TestClient, db: Session, team: Team
+) -> None:
+    _add_second_manager(client, team)
+    team.manager.is_active = False  # as left by versions that kept the MANAGER role
+    db.commit()
+    assert _change_role(client, team, team.admin.id, "MEMBER", actor=team.admin)[0] == 422
 
 
 def test_demotion_ends_project_manager_rights(client: TestClient, team: Team) -> None:
-    _set_account_role(client, team, "EMPLOYEE")
+    _add_second_manager(client, team)
+    assert _update_manager_account(client, team, DEMOTION).status_code == 200
     url = f"{API}/projects/{team.project.id}"
 
     refused = client.patch(url, json={"name": "Mine"}, headers=auth_headers(team.manager))
-    members = client.get(f"{url}/members", headers=auth_headers(team.admin)).json()
 
     assert refused.status_code == 403
-    demoted = next(m for m in members if m["user_id"] == team.manager.id)
+    demoted = _manager_membership(client, team)
     assert (demoted["account_role"], demoted["project_role"]) == ("EMPLOYEE", "MEMBER")
 
 
 def test_promotion_to_admin_keeps_project_manager_role(client: TestClient, team: Team) -> None:
-    _set_account_role(client, team, "ADMIN")
-    url = f"{API}/projects/{team.project.id}/members"
-    members = client.get(url, headers=auth_headers(team.admin)).json()
-    assert next(m for m in members if m["user_id"] == team.manager.id)["project_role"] == "MANAGER"
+    assert _update_manager_account(client, team, {"role": "ADMIN"}).status_code == 200
+    assert _manager_membership(client, team)["project_role"] == "MANAGER"
 
 
 def _change_role(client: TestClient, team: Team, user_id: int, role: str, actor=None) -> tuple:

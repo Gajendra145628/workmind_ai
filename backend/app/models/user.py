@@ -13,6 +13,9 @@ class Role(enum.StrEnum):
     ADMIN = "ADMIN"
 
 
+MANAGING_ROLES = (Role.PROJECT_MANAGER, Role.ADMIN)
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -30,7 +33,7 @@ class User(TimestampMixin, Base):
 
     @property
     def can_manage_projects(self) -> bool:
-        return self.role in (Role.PROJECT_MANAGER, Role.ADMIN)
+        return self.role in MANAGING_ROLES
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email!r} role={self.role}>"

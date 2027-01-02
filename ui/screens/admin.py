@@ -24,7 +24,7 @@ def _user_row(user: User, admin: User) -> None:
     if user["id"] == admin["id"]:
         action.caption("You")
     elif action.button("Edit", key=f"edit_{user['id']}", use_container_width=True):
-        people_widgets.edit_user(user)
+        people_widgets.open_user_editor(user)
 
 
 widgets.page_header(
